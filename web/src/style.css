@@ -1,30 +1,52 @@
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }
 body { margin: 0; overflow: hidden; background: #050807; color: #a9bbb4; font: 13px/1.5 system-ui, sans-serif; }
-#dish { position: fixed; inset: 0; width: 100vw; height: 100vh; touch-action: none; }
+#dish { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
+#dish:focus-visible { outline: 2px solid #7fd8b8; outline-offset: -3px; }
+/* The eyepiece: lit in the middle, falling away to black. */
+#lens { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 50%, #9fd8c010 0, #0000 42%, #02040399 68%, #020403ee 100%); }
 [hidden] { display: none !important; }
 p { margin: 0; }
 #notice, #status { position: fixed; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92vw; text-align: center; pointer-events: none; }
-#notice { top: 10px; color: #d5e2dc; }
-#status { bottom: 56px; min-height: 1.5em; }
-.panel { position: fixed; top: 44px; padding: 10px 12px; background: #0a100ecc; border: 1px solid #1d2a26; border-radius: 8px; }
+#notice { top: max(10px, env(safe-area-inset-top)); color: #d5e2dc; }
+#status { bottom: calc(60px + env(safe-area-inset-bottom)); min-height: 1.5em; }
+.panel { position: fixed; top: 44px; padding: 10px 12px; background: #0a100ed9; border: 1px solid #1d2a26; border-radius: 8px; }
 #stats { left: 10px; }
-#inspector { right: 10px; width: 220px; max-height: calc(100vh - 110px); overflow: auto; }
+#more { display: none; }
+#inspector { right: 10px; width: 220px; max-height: calc(100dvh - 110px); overflow: auto; }
+.sheet { top: auto; bottom: calc(96px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); width: min(640px, 94vw); max-height: 55dvh; overflow: auto; }
+.sheet p + p { margin-top: 8px; }
 h2, h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: #d5e2dc; }
 h3 { margin-top: 8px; }
 dl { display: grid; grid-template-columns: auto auto; gap: 0 14px; margin: 0; }
 dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; color: #d5e2dc; }
 ol { margin: 0 0 8px; padding-left: 22px; font: 11px/1.6 ui-monospace, monospace; }
-#actions { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
-button { font: inherit; color: inherit; background: #0d1512; border: 1px solid #253631; border-radius: 16px; padding: 6px 14px; cursor: pointer; }
-button[aria-pressed="true"] { background: #1c302a; color: #e8f3ee; }
+#actions { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; justify-content: center; gap: 6px; width: max-content; max-width: 98vw; }
+button { font: inherit; color: inherit; background: #0d1512; border: 1px solid #253631; border-radius: 16px; padding: 6px 14px; cursor: pointer; white-space: nowrap; }
+button[aria-pressed="true"], button[aria-expanded="true"] { background: #1c302a; color: #e8f3ee; }
 button:focus-visible { outline: 2px solid #7fd8b8; outline-offset: 2px; }
 .gone { display: grid; place-items: center; min-height: 100vh; }
 .migrant { position: fixed; pointer-events: none; white-space: nowrap; font-size: 11px; color: #cfeee0; text-shadow: 0 0 4px #000; animation: fade 4s forwards; }
 .migrant.left { color: #9fb4ad; }
 @keyframes fade { 70% { opacity: 1; } to { opacity: 0; } }
-#tree { top: auto; bottom: 92px; left: 50%; transform: translateX(-50%); width: min(640px, 94vw); }
 svg.chart { display: block; width: 100%; height: auto; }
-.record { max-width: 720px; margin: 0 auto; padding: 32px 16px; height: 100vh; overflow: auto; }
+.record { max-width: 720px; margin: 0 auto; padding: 32px 16px; height: 100dvh; overflow: auto; }
 .record h1 { font-size: 20px; font-weight: 500; color: #d5e2dc; }
 .record dl { max-width: 320px; margin-bottom: 24px; }
+
+@media (max-width: 640px) {
+  #notice { font-size: 12px; }
+  #stats { top: 52px; left: 8px; padding: 8px 10px; font-size: 12px; }
+  #stats .extra { display: none; }
+  #stats.open .extra { display: block; }
+  #more { display: block; margin-top: 6px; padding: 4px 12px; min-height: 32px; }
+  #inspector { top: auto; right: 8px; left: 8px; bottom: calc(140px + env(safe-area-inset-bottom)); width: auto; max-height: 40dvh; }
+  #actions { flex-wrap: wrap; width: 98vw; }
+  #actions button { min-height: 44px; padding: 6px 12px; }
+  #status { bottom: calc(116px + env(safe-area-inset-bottom)); }
+  .sheet { bottom: calc(140px + env(safe-area-inset-bottom)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .migrant { animation: none; }
+}

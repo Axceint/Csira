@@ -1,0 +1,37 @@
+# For a Linux host with a public address. See deploy/README.md.
+services:
+  site:
+    build: { context: .., dockerfile: deploy/Dockerfile, target: site }
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS to the site's domain name}
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy:/data"]
+    restart: unless-stopped
+
+  server:
+    build: { context: .., dockerfile: deploy/Dockerfile, target: server }
+    environment:
+      TURN_SECRET: ${TURN_SECRET:?}
+      TURN_URLS: turn:${PUBLIC_IP:?}:3478?transport=udp,turn:${PUBLIC_IP}:3478?transport=tcp
+      DB_PATH: /data/csira.db
+      TRUST_PROXY: "1"
+    volumes: ["fossils:/data"]
+    restart: unless-stopped
+
+  coturn:
+    image: coturn/coturn:latest
+    network_mode: host
+    command:
+      - -c
+      - /etc/coturn/csira.conf
+      - --static-auth-secret=${TURN_SECRET:?}
+      - --listening-ip=${PUBLIC_IP:?}
+      - --relay-ip=${PUBLIC_IP}
+      # Peers relay to each other through this one address and nowhere private.
+      - --allowed-peer-ip=${PUBLIC_IP}
+    volumes: ["./coturn.conf:/etc/coturn/csira.conf:ro"]
+    restart: unless-stopped
+
+volumes:
+  caddy:
+  fossils:

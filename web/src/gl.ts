@@ -8,18 +8,20 @@ export const RING = 2;
 
 const VERTEX = `#version 300 es
 in vec2 pos; in float diameter; in float heading; in vec4 tint; in float kind;
-uniform vec2 scale; uniform float pixels;
-out vec4 vTint; out float vKind; out vec2 vDir;
+uniform vec2 scale; uniform float pixels; uniform float time;
+out vec4 vTint; out float vKind; out vec2 vDir; out float vBeat;
 void main() {
   vec2 p = (pos / ${WORLD_SIDE}.0 * 2.0 - 1.0) * scale;
   gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
   gl_PointSize = diameter * pixels;
   vTint = tint; vKind = kind; vDir = vec2(cos(heading), sin(heading));
+  // Each cell beats out of step with its neighbours. Zero time holds it still.
+  vBeat = time > 0.0 ? time * 3.0 + float(gl_VertexID) * 1.7 : 0.0;
 }`;
 
 const FRAGMENT = `#version 300 es
 precision mediump float;
-in vec4 vTint; in float vKind; in vec2 vDir;
+in vec4 vTint; in float vKind; in vec2 vDir; in float vBeat;
 out vec4 color;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
@@ -27,7 +29,8 @@ void main() {
   if (vKind < 0.5) {
     // Body in the creature's own frame: a soft cell, longer than wide, with a nucleus.
     vec2 q = vec2(dot(p, vDir), dot(p, vec2(-vDir.y, vDir.x)));
-    float r = length(q * vec2(1.25, 1.75));
+    float ripple = vBeat > 0.0 ? 0.06 * sin(atan(q.y, q.x) * 5.0 + vBeat) : 0.0;
+    float r = length(q * vec2(1.25, 1.75)) * (1.0 + ripple);
     float body = 1.0 - smoothstep(0.75, 1.0, r);
     float membrane = smoothstep(0.55, 0.85, r) * body;
     float nucleus = 1.0 - smoothstep(0.1, 0.22, length(q - vec2(0.3, 0.0)));
@@ -74,6 +77,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   const scale = gl.getUniformLocation(program, "scale");
   const pixels = gl.getUniformLocation(program, "pixels");
+  const time = gl.getUniformLocation(program, "time");
   /** CSS pixels: side of the square habitat and its top-left corner. */
   const view = { side: 0, left: 0, top: 0 };
 
@@ -95,7 +99,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   return {
     view,
-    draw(sprites: Float32Array, count: number) {
+    draw(sprites: Float32Array, count: number, seconds: number) {
+      gl.uniform1f(time, seconds);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.bufferData(gl.ARRAY_BUFFER, sprites.subarray(0, count * FLOATS), gl.STREAM_DRAW);
       gl.drawArrays(gl.POINTS, 0, count);

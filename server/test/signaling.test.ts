@@ -79,3 +79,21 @@ test("signals pass only between introduced peers, scrubbed", async () => {
   assert.equal(code, 1008);
   server.close();
 });
+
+test("one address cannot take every place", async () => {
+  const server = serve({ port: 0, turnUrls: ["turn:x"], turnSecret: "s", species: new Species(":memory:"), trustProxy: true });
+  await once(server.http, "listening");
+  const { port } = server.http.address() as { port: number };
+  const open = async (address: string) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}`, { headers: { "x-forwarded-for": `9.9.9.9, ${address}` } });
+    const outcome = new Promise<string>((resolve) => {
+      socket.once("message", () => resolve("admitted"));
+      socket.once("close", () => resolve("refused"));
+    });
+    return outcome;
+  };
+  for (let i = 0; i < 16; i++) assert.equal(await open("1.1.1.1"), "admitted");
+  assert.equal(await open("1.1.1.1"), "refused");
+  assert.equal(await open("2.2.2.2"), "admitted");
+  server.close();
+});

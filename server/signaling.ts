@@ -14,6 +14,7 @@ import type { Species } from "./species.ts";
 /** Peers a newcomer is introduced to. */
 const INTRODUCTIONS = 3;
 const MAX_CONNECTIONS = 500;
+const MAX_PER_ADDRESS = 16;
 const MESSAGES_PER_MINUTE = 60;
 const CREDENTIAL_SECONDS = 3600;
 const TICK_MS = 1000;
@@ -28,6 +29,8 @@ export interface Options {
   tickMs?: number;
   /** Extra HTTP routes; returns true when it handled the request. */
   routes?: (request: IncomingMessage, response: ServerResponse) => boolean;
+  /** Set only behind our own reverse proxy, which appends the real client address. */
+  trustProxy?: boolean;
 }
 
 interface Peer {
@@ -43,8 +46,9 @@ export function turnCredentials(urls: string[], secret: string, id: string, now 
   return { urls, username, credential: createHmac("sha1", secret).update(username).digest("base64") };
 }
 
-export function serve({ port, turnUrls, turnSecret, species, tickMs = TICK_MS, routes }: Options) {
+export function serve({ port, turnUrls, turnSecret, species, tickMs = TICK_MS, routes, trustProxy }: Options) {
   const peers = new Map<string, Peer>();
+  const addresses = new Map<string, number>();
   let cached = { at: 0, body: "" };
   const http = createServer((request, response) => {
     if (routes?.(request, response)) return;
@@ -78,8 +82,12 @@ export function serve({ port, turnUrls, turnSecret, species, tickMs = TICK_MS, r
     clearInterval(refill);
   });
 
-  server.on("connection", (socket) => {
-    if (peers.size >= MAX_CONNECTIONS) return socket.close(1013, "full");
+  server.on("connection", (socket, request) => {
+    const forwarded = trustProxy ? String(request.headers["x-forwarded-for"] ?? "").split(",").at(-1)!.trim() : "";
+    const address = forwarded || request.socket.remoteAddress || "";
+    const held = addresses.get(address) ?? 0;
+    if (peers.size >= MAX_CONNECTIONS || held >= MAX_PER_ADDRESS) return socket.close(1013, "full");
+    addresses.set(address, held + 1);
     const id = randomBytes(8).toString("hex");
     const peer: Peer = { socket, links: new Set(), budget: MESSAGES_PER_MINUTE };
     const extinct = species.state === "extinct";
@@ -114,6 +122,9 @@ export function serve({ port, turnUrls, turnSecret, species, tickMs = TICK_MS, r
     });
     socket.on("error", () => socket.close());
     socket.on("close", () => {
+      const still = addresses.get(address)! - 1;
+      if (still) addresses.set(address, still);
+      else addresses.delete(address);
       peers.delete(id);
       species.leave(id);
       for (const otherId of peer.links) {

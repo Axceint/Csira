@@ -1,0 +1,10 @@
+# The reset entry must not exist inside a production image.
+server/dev.ts
+**/node_modules
+**/dist
+**/*.db
+**/.env
+target
+runs
+.git
+web/public/csira.wasm

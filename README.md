@@ -65,3 +65,8 @@ During development, run `npm --prefix server run dev` in place of `start`, and b
 
 `npm --prefix server run churn` puts 100 hosts through joining and leaving.
 See [what a modified client can do](docs/LIMITS.md).
+
+## Phase 5: polish and deployment
+
+The habitat can be used by keyboard (focus the water, arrows, Enter), described in words, and holds
+still under the reduced-motion setting. Deployment files are in [deploy](deploy/README.md).

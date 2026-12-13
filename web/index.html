@@ -2,27 +2,32 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#050807">
+  <meta name="description" content="A species of small artificial creatures that lives only in open browser tabs.">
   <title>csira</title>
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
-  <canvas id="dish" aria-label="Habitat of living creatures"></canvas>
+  <canvas id="dish" tabindex="0" role="application"
+    aria-label="Habitat of living creatures. Arrow keys move a marker, Enter uses the chosen action there. The describe button puts the habitat in words."></canvas>
+  <div id="lens" aria-hidden="true"></div>
   <p id="notice">These creatures live only while this tab is open: closing it may end their lineages.</p>
 
   <section id="stats" class="panel" aria-label="This habitat">
     <dl>
       <dt>living here</dt><dd id="population">0</dd>
       <dt>living everywhere</dt><dd id="global">–</dd>
-      <dt>living hosts</dt><dd id="hosts">–</dd>
       <dt>age of the species</dt><dd id="species-age">–</dd>
-      <dt>linked tabs</dt><dd id="peers">0</dd>
-      <dt>migrants out</dt><dd id="left">0</dd>
-      <dt>migrants in</dt><dd id="arrived">0</dd>
-      <dt>deepest generation</dt><dd id="generation">0</dd>
-      <dt>habitat age</dt><dd id="age">0:00</dd>
-      <dt>frames per second</dt><dd id="fps">0</dd>
+      <dt class="extra">living hosts</dt><dd class="extra" id="hosts">–</dd>
+      <dt class="extra">linked tabs</dt><dd class="extra" id="peers">0</dd>
+      <dt class="extra">migrants out</dt><dd class="extra" id="left">0</dd>
+      <dt class="extra">migrants in</dt><dd class="extra" id="arrived">0</dd>
+      <dt class="extra">deepest generation</dt><dd class="extra" id="generation">0</dd>
+      <dt class="extra">habitat age</dt><dd class="extra" id="age">0:00</dd>
+      <dt class="extra">frames per second</dt><dd class="extra" id="fps">0</dd>
     </dl>
+    <button id="more" aria-expanded="false">more</button>
   </section>
 
   <section id="inspector" class="panel" aria-label="Creature" hidden>
@@ -37,10 +42,20 @@
     <button data-tool="watch" aria-pressed="true">watch</button>
     <button data-tool="feed" aria-pressed="false">feed</button>
     <button data-tool="shelter" aria-pressed="false">shelter</button>
-    <button id="tree-toggle" aria-pressed="false">tree of life</button>
+    <button data-panel="tree" aria-expanded="false" aria-controls="tree">tree of life</button>
+    <button data-panel="describe" aria-expanded="false" aria-controls="describe">describe</button>
+    <button data-panel="about" aria-expanded="false" aria-controls="about">about</button>
     <button id="leave">leave</button>
   </nav>
-  <section id="tree" class="panel" aria-label="Tree of life" hidden></section>
+
+  <section id="tree" class="panel sheet" aria-label="Tree of life" hidden></section>
+  <section id="describe" class="panel sheet" aria-label="The habitat in words" aria-live="polite" hidden></section>
+  <section id="about" class="panel sheet" aria-label="About" hidden>
+    <p>Each open tab is a patch of habitat. Its creatures exist only in this browser's memory: close the tab and every one that has not left dies. When no tab anywhere holds a living creature, the species is gone for good.</p>
+    <p>Creatures travel between tabs through a relay, so other visitors never learn your IP address. Whoever runs the server and relay can see it.</p>
+    <p>The server keeps counts, genome fingerprints and times. It never holds a creature. A modified browser can cheat, or keep copies of the genomes it receives.</p>
+  </section>
+
   <p id="status" role="status">reaching the species…</p>
 
   <script type="module" src="/src/main.ts"></script>

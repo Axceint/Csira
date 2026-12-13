@@ -1,0 +1,12 @@
+{$SITE_ADDRESS} {
+	encode gzip
+	header {
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+	@server path /signal /api/record
+	reverse_proxy @server server:8787
+	root * /srv
+	file_server
+}

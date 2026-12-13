@@ -1,0 +1,12 @@
+{
+  "name": "csira",
+  "private": true,
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "turn": "docker compose -f deploy/compose.yaml up -d",
+    "dev": "node scripts/dev.mjs",
+    "test": "cargo test --release && npm --prefix web test && npm --prefix server test",
+    "reset": "npm --prefix server run reset"
+  }
+}

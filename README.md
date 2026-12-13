@@ -1,72 +1,72 @@
 # Csira
 
-Artificial creatures that live only in open browser tabs. See [PLAN.md](PLAN.md).
+A species of small artificial creatures that lives only inside open browser tabs. The creatures move,
+eat, breed with mutation, die, and migrate between tabs. When no tab anywhere holds a living
+creature, the species is extinct.
 
-## Phase 1: headless simulation
+## Run it locally
+
+You need:
+
+- [Node.js](https://nodejs.org) 22.18 or newer
+- [Rust](https://rustup.rs). On Windows, accept rustup's offer to install the Visual Studio build
+  tools, or choose the `x86_64-pc-windows-gnu` host. The WASM target is installed automatically.
+- [Docker](https://www.docker.com), running. It provides the relay that tabs migrate through.
 
 ```
-cargo test --release
+git clone https://github.com/Axceint/Csira.git
+cd Csira
+npm run setup
+npm run turn
+npm run dev
+```
+
+Open http://localhost:5173. The first tab is seeded with creatures; open a second one and watch it
+fill as migrants arrive. Close every tab for a minute and the species dies. `npm run reset`, in
+another terminal, starts a new one.
+
+`npm run setup` writes `deploy/.env` with a random relay secret and this machine's network address.
+If that address changes, or setup picked the wrong adapter, edit the file and run `npm run turn`
+again. Without Docker a single tab still runs, but nothing can migrate. The relay reaches your own
+network only.
+
+## Test
+
+```
+npm test
+npm --prefix server run churn
+```
+
+The first runs the Rust, WASM and server tests. The second puts 100 simulated hosts through joining
+and leaving.
+
+## Experiments
+
+The same simulation runs without a browser:
+
+```
 cargo run --release -p csira-headless -- --seeds 10 --generations 10000 --out runs/full
 node scripts/plot.mjs runs/full
 ```
 
-Open `runs/full/plots.html`. A generation is the median lineage depth of the living population.
+Open `runs/full/plots.html`. A full run takes about half an hour on a 12-thread laptop. A generation
+is the median lineage depth of the living population. `summary.csv` compares pellets eaten per
+creature per 1000 ticks for evolved genomes, random genomes, evolved bodies with random brains, and
+evolved genomes that cannot see.
 
-`summary.csv` compares pellets eaten per creature per 1000 ticks for evolved genomes, random genomes,
-evolved bodies with random brains, and evolved genomes that cannot see food or neighbours.
+`web/public/ancestor.bin` is the frozen founder every epoch starts from, written by adding
+`--ancestor web/public/ancestor.bin` to a run.
 
-## Phase 2: one habitat in the browser
+## Layout
 
-```
-cd web
-npm install
-npm run dev     # builds the WASM, then serves on http://localhost:5173
-npm test        # builds the WASM, then checks it against the shipped ancestor
-```
+| Path | What it is |
+| --- | --- |
+| `crates/core` | simulation, genomes, migrant packet; no dependencies |
+| `crates/headless` | command-line experiments |
+| `crates/wasm` | the core as WASM for the browser |
+| `web` | Vite and TypeScript front end |
+| `server` | signaling, epochs, fossil record |
+| `shared` | messages used by both |
+| `deploy` | relay for local use, and [unbuilt production files](deploy/README.md) |
 
-`web/public/ancestor.bin` is the frozen founder every habitat starts from. It was evolved with
-`cargo run --release -p csira-headless -- --seeds 1 --ancestor web/public/ancestor.bin`.
-
-## Phase 3: migration between tabs
-
-```
-cd server && npm install
-```
-
-Create `deploy/.env` (never committed):
-
-```
-TURN_SECRET=<long random string>
-TURN_EXTERNAL_IP=<this machine's LAN address>
-TURN_URLS=turn:<that address>:3478?transport=udp,turn:<that address>:3478?transport=tcp
-```
-
-Then, from the repository root, each in its own terminal:
-
-```
-docker compose -f deploy/compose.yaml up -d
-npm --prefix server start
-npm --prefix web run dev
-```
-
-Open http://localhost:5173 in two tabs. Tests: `npm --prefix server test`, `npm --prefix web test`.
-
-Tabs connect only through the TURN relay, so neither learns the other's address. This setup reaches
-one network; crossing networks needs a relay with a public address.
-
-## Phase 4: extinction and the fossil record
-
-The server keeps epochs, statistics and genome hashes in `server/csira.db`. The first tab of an epoch
-seeds it; every other tab starts empty and is colonised by migrants. When no tab has reported a living
-creature for 60 seconds the epoch ends for good and the site shows only the record.
-
-During development, run `npm --prefix server run dev` in place of `start`, and begin a new epoch with
-`npm --prefix server run reset`. The reset exists only in `server/dev.ts`, which production never loads.
-
-`npm --prefix server run churn` puts 100 hosts through joining and leaving.
-See [what a modified client can do](docs/LIMITS.md).
-
-## Phase 5: polish and deployment
-
-The habitat can be used by keyboard (focus the water, arrows, Enter), described in words, and holds
-still under the reduced-motion setting. Deployment files are in [deploy](deploy/README.md).
+See [the plan](PLAN.md) and [what a modified client can do](docs/LIMITS.md).

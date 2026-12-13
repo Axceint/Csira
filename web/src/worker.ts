@@ -1,4 +1,4 @@
-import { TICKS_PER_SECOND, type Details, type FromWorker, type ToWorker } from "./messages";
+import { TICKS_PER_SECOND, type Crossing, type Details, type FromWorker, type ToWorker } from "./messages";
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -10,6 +10,10 @@ interface Exports {
   snapshot(): number;
   out_len(): number;
   inspect(id: number): number;
+  set_link(epoch: number, linked: number): void;
+  emigrant(): number;
+  packet_buffer(): number;
+  immigrate(): number;
 }
 
 const TICK_MS = 1000 / TICKS_PER_SECOND;
@@ -23,6 +27,7 @@ const post = (message: FromWorker, transfer: Transferable[] = []) => self.postMe
 let wasm: Exports;
 let ticks = 0;
 let watched: number | null = null;
+let link = { epoch: 0, linked: false };
 const lastUsed = { feed: -Infinity, shelter: -Infinity };
 
 /** 0.25 is local noon, the warmest point of the simulated day. */
@@ -39,9 +44,9 @@ function hex(words: Uint32Array, at: number): string {
 function inspect(id: number): Details | null {
   const ptr = wasm.inspect(id);
   if (!ptr) return null;
-  const words = new Uint32Array(wasm.memory.buffer, ptr, 9 + 17 * 2);
+  const words = new Uint32Array(wasm.memory.buffer, ptr, 10 + 17 * 2);
   const floats = new Float32Array(wasm.memory.buffer, ptr, 9);
-  const ancestors = Array.from({ length: 16 }, (_, i) => hex(words, 11 + i * 2));
+  const ancestors = Array.from({ length: 16 }, (_, i) => hex(words, 12 + i * 2));
   return {
     id,
     age: words[0] / TICKS_PER_SECOND,
@@ -53,9 +58,34 @@ function inspect(id: number): Details | null {
     sense: floats[6],
     metabolism: floats[7],
     color: floats[8],
-    hash: hex(words, 9),
+    hosts: words[9],
+    hash: hex(words, 10),
     ancestors: ancestors.filter((h) => h !== "0000000000000000"),
   };
+}
+
+const PACKET_WORDS = 1072 / 4;
+
+function crossingAt(ptr: number): Crossing {
+  const words = new Uint32Array(wasm.memory.buffer, ptr, 4);
+  const floats = new Float32Array(wasm.memory.buffer, ptr, 2);
+  return { x: floats[0], y: floats[1], generation: words[2], hosts: words[3] };
+}
+
+function departures() {
+  const ptr = wasm.emigrant();
+  if (!ptr) return;
+  const crossing = crossingAt(ptr);
+  const packet = wasm.memory.buffer.slice(ptr + 16, ptr + 16 + PACKET_WORDS * 4);
+  post({ type: "emigrant", crossing, packet }, [packet]);
+}
+
+function arrive(packet: ArrayBuffer) {
+  if (packet.byteLength !== PACKET_WORDS * 4) return;
+  const buffer = wasm.packet_buffer();
+  new Uint8Array(wasm.memory.buffer, buffer, packet.byteLength).set(new Uint8Array(packet));
+  const ptr = wasm.immigrate();
+  if (ptr) post({ type: "arrived", crossing: crossingAt(ptr) });
 }
 
 function send() {
@@ -81,6 +111,7 @@ async function start() {
     let stepped = false;
     while (due <= now) {
       wasm.step(timeOfDay());
+      departures();
       ticks++;
       due += TICK_MS;
       stepped = true;
@@ -88,12 +119,19 @@ async function start() {
     if (stepped) send();
     setTimeout(loop, Math.max(0, due - performance.now()));
   };
+  wasm.set_link(link.epoch, Number(link.linked));
   loop();
 }
 
 self.onmessage = (event: MessageEvent<ToWorker>) => {
   const message = event.data;
+  if (message.type === "link") {
+    link = message;
+    wasm?.set_link(link.epoch, Number(link.linked));
+    return;
+  }
   if (!wasm) return;
+  if (message.type === "immigrant") return arrive(message.packet);
   if (message.type === "select") {
     watched = message.id;
     if (watched !== null) post({ type: "details", details: inspect(watched) });

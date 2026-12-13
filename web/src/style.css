@@ -20,3 +20,6 @@ button { font: inherit; color: inherit; background: #0d1512; border: 1px solid #
 button[aria-pressed="true"] { background: #1c302a; color: #e8f3ee; }
 button:focus-visible { outline: 2px solid #7fd8b8; outline-offset: 2px; }
 .gone { display: grid; place-items: center; min-height: 100vh; }
+.migrant { position: fixed; pointer-events: none; white-space: nowrap; font-size: 11px; color: #cfeee0; text-shadow: 0 0 4px #000; animation: fade 4s forwards; }
+.migrant.left { color: #9fb4ad; }
+@keyframes fade { 70% { opacity: 1; } to { opacity: 0; } }

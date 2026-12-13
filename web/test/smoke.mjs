@@ -34,3 +34,23 @@ const id = snapshot()[4];
 assert(wasm.inspect(id), "cannot inspect a living creature");
 assert(!wasm.inspect(0));
 assert(wasm.build_shelter(10, 10) && !wasm.feed(NaN, 0));
+
+// One habitat's emigrant enters another of the same epoch.
+wasm.set_link(3, 1);
+let ptr = 0;
+for (let tick = 0; tick < 6000 && !ptr; tick++) {
+  wasm.step(0.25);
+  ptr = wasm.emigrant();
+}
+assert(ptr, "nobody left");
+const packet = new Uint8Array(wasm.memory.buffer, ptr + 16, 1072).slice();
+const send = () => {
+  const at = wasm.packet_buffer();
+  new Uint8Array(wasm.memory.buffer, at, packet.length).set(packet);
+  return wasm.immigrate();
+};
+assert(wasm.genesis(2));
+wasm.set_link(3, 0);
+for (let tick = 0; tick < 2000 && snapshot()[0] >= 500; tick++) wasm.step(0.75);
+assert(send(), "valid migrant refused");
+assert(!send(), "replayed migrant accepted");

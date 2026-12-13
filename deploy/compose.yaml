@@ -1,0 +1,29 @@
+# TURN relay for local testing: docker compose -f deploy/compose.yaml up -d
+services:
+  coturn:
+    image: coturn/coturn:latest
+    command:
+      - -c
+      - /etc/coturn/csira.conf
+      - --static-auth-secret=${TURN_SECRET:?set TURN_SECRET in deploy/.env}
+      - --relay-ip=172.30.35.2
+      - --external-ip=${TURN_EXTERNAL_IP:?set TURN_EXTERNAL_IP in deploy/.env}/172.30.35.2
+      # The one private address peers may relay to: the relay itself. coturn checks
+      # the internal form of its own external address.
+      - --allowed-peer-ip=172.30.35.2
+    volumes:
+      - ./coturn.conf:/etc/coturn/csira.conf:ro
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "49160-49200:49160-49200/udp"
+    networks:
+      relay:
+        ipv4_address: 172.30.35.2
+    restart: unless-stopped
+
+networks:
+  relay:
+    ipam:
+      config:
+        - subnet: 172.30.35.0/24

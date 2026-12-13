@@ -1,13 +1,15 @@
 //! Plain C ABI around one `World`. Data crosses the boundary through `OUT` as 32-bit words.
 
 use csira_core::genome::{Genome, BYTES};
-use csira_core::world::{Config, World};
+use csira_core::migrant::PACKET_BYTES;
+use csira_core::world::{Config, Crossing, World};
 use std::cell::RefCell;
 
 #[derive(Default)]
 struct State {
     world: Option<World>,
     genome: Vec<u8>,
+    packet: Vec<u8>,
     out: Vec<u32>,
 }
 
@@ -65,6 +67,66 @@ pub extern "C" fn build_shelter(x: f32, y: f32) -> bool {
     with(|s| s.world.as_mut().is_some_and(|w| w.build_shelter(x, y)))
 }
 
+/// Sets the species epoch and whether any peer can take emigrants.
+#[no_mangle]
+pub extern "C" fn set_link(epoch: u32, linked: bool) {
+    with(|s| {
+        if let Some(w) = &mut s.world {
+            w.epoch = epoch;
+            w.linked = linked;
+        }
+    })
+}
+
+fn crossing_words(c: Crossing) -> [u32; 4] {
+    [c.x.to_bits(), c.y.to_bits(), c.generation, c.hosts]
+}
+
+/// Writes `[x, y, generation, hosts]` and then the packet of the creature that left
+/// this tick. Returns null when none did.
+#[no_mangle]
+pub extern "C" fn emigrant() -> *const u32 {
+    with(|s| {
+        let State { world, out, .. } = s;
+        let Some((crossing, packet)) = world.as_mut().and_then(World::take_emigrant) else {
+            return std::ptr::null();
+        };
+        out.clear();
+        out.extend(crossing_words(crossing));
+        out.extend(
+            packet
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap())),
+        );
+        out.as_ptr()
+    })
+}
+
+/// Buffer of `PACKET_BYTES` the host fills before `immigrate`.
+#[no_mangle]
+pub extern "C" fn packet_buffer() -> *mut u8 {
+    with(|s| {
+        s.packet = vec![0; PACKET_BYTES];
+        s.packet.as_mut_ptr()
+    })
+}
+
+/// Admits the buffered packet and writes `[x, y, generation, hosts]`, or returns null.
+#[no_mangle]
+pub extern "C" fn immigrate() -> *const u32 {
+    with(|s| {
+        let State {
+            world, packet, out, ..
+        } = s;
+        let Some(crossing) = world.as_mut().and_then(|w| w.immigrate(packet)) else {
+            return std::ptr::null();
+        };
+        out.clear();
+        out.extend(crossing_words(crossing));
+        out.as_ptr()
+    })
+}
+
 /// Writes `[creatures, food, shelters, max_generation]`, then 7 words per creature
 /// (id, x, y, heading, size, color, energy fraction), 2 per food, 3 per shelter.
 #[no_mangle]
@@ -114,7 +176,7 @@ pub extern "C" fn out_len() -> usize {
     with(|s| s.out.len())
 }
 
-/// Writes `[age, generation, energy, max_energy, size, speed, sense, metabolism, color]`,
+/// Writes `[age, generation, energy, max_energy, size, speed, sense, metabolism, color, hosts]`,
 /// then the genome hash and 16 ancestor hashes as (high, low) word pairs.
 /// Returns null when no living creature has this id.
 #[no_mangle]
@@ -131,6 +193,7 @@ pub extern "C" fn inspect(id: u32) -> *const u32 {
         out.extend([c.age, c.generation]);
         out.extend([c.energy as f32, c.max_energy() as f32].map(f32::to_bits));
         out.extend(c.genome.traits.map(f32::to_bits));
+        out.push(c.hosts);
         for h in std::iter::once(&c.hash).chain(&c.ancestors) {
             out.extend([(h >> 32) as u32, *h as u32]);
         }

@@ -26,3 +26,30 @@ npm test        # builds the WASM, then checks it against the shipped ancestor
 
 `web/public/ancestor.bin` is the frozen founder every habitat starts from. It was evolved with
 `cargo run --release -p csira-headless -- --seeds 1 --ancestor web/public/ancestor.bin`.
+
+## Phase 3: migration between tabs
+
+```
+cd server && npm install
+```
+
+Create `deploy/.env` (never committed):
+
+```
+TURN_SECRET=<long random string>
+TURN_EXTERNAL_IP=<this machine's LAN address>
+TURN_URLS=turn:<that address>:3478?transport=udp,turn:<that address>:3478?transport=tcp
+```
+
+Then, from the repository root, each in its own terminal:
+
+```
+docker compose -f deploy/compose.yaml up -d
+npm --prefix server start
+npm --prefix web run dev
+```
+
+Open http://localhost:5173 in two tabs. Tests: `npm --prefix server test`, `npm --prefix web test`.
+
+Tabs connect only through the TURN relay, so neither learns the other's address. This setup reaches
+one network; crossing networks needs a relay with a public address.

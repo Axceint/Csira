@@ -1,4 +1,5 @@
 use crate::genome::*;
+use crate::migrant::PACKET_BYTES;
 use crate::rng::Rng;
 use crate::world::*;
 
@@ -102,4 +103,78 @@ fn children_remember_their_ancestors() {
     let c = w.creatures.iter().find(|c| c.generation >= 3).unwrap();
     assert!(c.ancestors[..3].iter().all(|&h| h != 0));
     assert_eq!(c.ancestors[c.generation.min(16) as usize..].iter().filter(|&&h| h != 0).count(), 0);
+}
+
+fn emigrant(seed: u64) -> (World, Vec<u8>) {
+    let mut w = World::new(Config::default(), seed);
+    w.linked = true;
+    w.epoch = 9;
+    loop {
+        w.step();
+        if let Some((_, packet)) = w.take_emigrant() {
+            return (w, packet);
+        }
+        assert!(w.tick < 5000, "nobody left");
+    }
+}
+
+fn balanced(w: &World) -> bool {
+    (w.stored_energy() - (w.energy_in - w.energy_out)).abs() < 1e-6
+}
+
+#[test]
+fn migration_moves_a_creature_once() {
+    let (from, packet) = emigrant(8);
+    assert!(balanced(&from));
+    let mut to = World::new(Config { founders: 10, ..Config::default() }, 2);
+    to.epoch = 9;
+    let before = to.creatures.len();
+    let crossing = to.immigrate(&packet).expect("valid packet refused");
+    assert_eq!((to.creatures.len(), crossing.hosts), (before + 1, 1));
+    assert!(to.immigrate(&packet).is_none(), "replay accepted");
+    assert!(balanced(&to));
+}
+
+#[test]
+fn hostile_packets_are_refused() {
+    let (_, packet) = emigrant(8);
+    let mut to = World::new(Config { founders: 10, ..Config::default() }, 2);
+    to.epoch = 8;
+    assert!(to.immigrate(&packet).is_none(), "wrong epoch accepted");
+    to.epoch = 9;
+    assert!(to.immigrate(&packet[1..]).is_none());
+    assert!(to.immigrate(&[0; 4096]).is_none());
+    let poke = |at: usize, v: [u8; 4]| {
+        let mut p = packet.clone();
+        p[at..at + 4].copy_from_slice(&v);
+        p
+    };
+    for (at, v) in [
+        (0, [0; 4]),
+        (16, f32::NAN.to_le_bytes()),
+        (16, 1e9f32.to_le_bytes()),
+        (16, (-1.0f32).to_le_bytes()),
+        (20, u32::MAX.to_le_bytes()),
+        (32, 4u32.to_le_bytes()),
+        (36, 2.0f32.to_le_bytes()),
+        (PACKET_BYTES - 4, f32::INFINITY.to_le_bytes()),
+    ] {
+        assert!(to.immigrate(&poke(at, v)).is_none(), "byte {at} accepted");
+    }
+    let mut full = World::new(Config { founders: 10, population_cap: 10, ..Config::default() }, 2);
+    full.epoch = 9;
+    assert!(full.immigrate(&packet).is_none(), "cap ignored");
+}
+
+#[test]
+fn a_neutralized_output_is_silent_and_alone() {
+    let mut rng = Rng::new(6);
+    let original = Genome::random(&mut rng);
+    let mut g = original.clone();
+    g.neutralize_output(4);
+    let input = [0.5; INPUTS];
+    let (mut a, mut b) = ([0.0; HIDDEN], [0.0; HIDDEN]);
+    let (before, after) = (original.think(&input, &mut a), g.think(&input, &mut b));
+    assert_eq!(after[4], 0.0);
+    assert_eq!(before[..4], after[..4]);
 }

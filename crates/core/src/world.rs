@@ -1,4 +1,5 @@
 use crate::genome::*;
+use crate::migrant::{Migrant, ENERGY_CAP};
 use crate::rng::Rng;
 use std::f32::consts::TAU;
 
@@ -24,6 +25,14 @@ pub const MAX_SHELTERS: usize = 3;
 /// Fraction of upkeep paid inside a shelter.
 const SHELTER_UPKEEP: f32 = 0.6;
 const FEED_PELLETS: usize = 5;
+/// A creature can only leave from this close to an edge.
+const EDGE_MARGIN: f32 = 40.0;
+/// Ticks between departures.
+const EMIGRATION_COOLDOWN: u32 = 60;
+/// Per-tick chance near an edge at a neutral migrate output.
+const MIGRATE_RATE: f32 = 0.0001;
+/// Recently accepted migrant ids, to drop replays.
+const REMEMBERED: usize = 1024;
 
 #[derive(Clone)]
 pub struct Config {
@@ -62,6 +71,7 @@ pub struct Creature {
     pub generation: u32,
     pub genome: Genome,
     pub eaten: u32,
+    pub hosts: u32,
     pub hash: u64,
     pub ancestors: [u64; ANCESTORS],
     hidden: [f32; HIDDEN],
@@ -144,11 +154,27 @@ fn wrap_delta(d: f32, side: f32) -> f32 {
     }
 }
 
+/// A border crossing, for the host to draw.
+#[derive(Clone, Copy)]
+pub struct Crossing {
+    pub x: f32,
+    pub y: f32,
+    pub generation: u32,
+    pub hosts: u32,
+}
+
 pub struct World {
     pub config: Config,
     pub creatures: Vec<Creature>,
     pub food: Vec<Food>,
     pub shelters: Vec<Shelter>,
+    /// Species epoch; migrants from any other are refused.
+    pub epoch: u32,
+    /// True while at least one peer can receive emigrants.
+    pub linked: bool,
+    departure: Option<(Crossing, Vec<u8>)>,
+    departure_wait: u32,
+    seen: std::collections::VecDeque<u64>,
     /// Time of day in [0, 1) supplied by the host; the tick count is used when unset.
     pub clock: Option<f32>,
     pub tick: u64,
@@ -179,6 +205,11 @@ impl World {
             creatures: Vec::new(),
             food: Vec::new(),
             shelters: Vec::new(),
+            epoch: 0,
+            linked: false,
+            departure: None,
+            departure_wait: 0,
+            seen: Default::default(),
             clock: None,
             tick: 0,
             blind: false,
@@ -216,6 +247,7 @@ impl World {
             generation,
             genome,
             eaten: 0,
+            hosts: 0,
             hash: genome_hash,
             ancestors: [0; ANCESTORS],
             hidden: [0.0; HIDDEN],
@@ -264,6 +296,87 @@ impl World {
             ticks_left: SHELTER_TICKS,
         });
         true
+    }
+
+    /// The creature that left this tick, if any. It is already gone from the patch,
+    /// so losing the returned packet loses the creature.
+    pub fn take_emigrant(&mut self) -> Option<(Crossing, Vec<u8>)> {
+        self.departure.take()
+    }
+
+    /// Admits a packet from a peer, or returns None and changes nothing.
+    pub fn immigrate(&mut self, bytes: &[u8]) -> Option<Crossing> {
+        let m = Migrant::decode(bytes)?;
+        if m.epoch != self.epoch
+            || self.seen.contains(&m.id)
+            || self.creatures.len() >= self.config.population_cap
+        {
+            return None;
+        }
+        if self.seen.len() == REMEMBERED {
+            self.seen.pop_front();
+        }
+        self.seen.push_back(m.id);
+
+        // Arrives through the edge opposite the one it left by, heading inward.
+        let side = self.config.side;
+        let at = (m.along * side).clamp(0.0, side - 1.0);
+        let (x, y, heading) = match m.side {
+            0 => (side - 2.0, at, TAU * 0.5),
+            1 => (2.0, at, 0.0),
+            2 => (at, side - 2.0, TAU * 0.75),
+            _ => (at, 2.0, TAU * 0.25),
+        };
+        let mut c = self.spawn(m.genome, x, y, 0.0, m.generation);
+        c.heading = heading;
+        c.energy = (m.energy as f64).min(c.max_energy());
+        c.age = m.age;
+        c.hosts = (m.hosts + 1).min(u16::MAX as u32);
+        c.ancestors = m.ancestors;
+        self.energy_in += c.energy;
+        let crossing = Crossing {
+            x,
+            y,
+            generation: c.generation,
+            hosts: c.hosts,
+        };
+        self.creatures.push(c);
+        Some(crossing)
+    }
+
+    /// Removes creature `i` into a departure packet.
+    fn depart(&mut self, i: usize) {
+        let side = self.config.side;
+        let id = self.rng.next_u64();
+        let c = &mut self.creatures[i];
+        let gaps = [c.x, side - c.x, c.y, side - c.y];
+        let edge = (0..4).min_by(|&a, &b| gaps[a].total_cmp(&gaps[b])).unwrap_or(0);
+        if gaps[edge] > EDGE_MARGIN {
+            return;
+        }
+        let packet = Migrant {
+            epoch: self.epoch,
+            id,
+            energy: (c.energy as f32).min(ENERGY_CAP),
+            age: c.age,
+            generation: c.generation,
+            hosts: c.hosts,
+            side: edge as u32,
+            along: (if edge < 2 { c.y } else { c.x } / side).clamp(0.0, 1.0),
+            ancestors: c.ancestors,
+            genome: c.genome.clone(),
+        };
+        let crossing = Crossing {
+            x: c.x,
+            y: c.y,
+            generation: c.generation,
+            hosts: c.hosts,
+        };
+        self.energy_out += c.energy;
+        c.energy = 0.0;
+        c.dead = true;
+        self.departure = Some((crossing, packet.encode()));
+        self.departure_wait = EMIGRATION_COOLDOWN;
     }
 
     fn add_food(&mut self) {
@@ -325,6 +438,7 @@ impl World {
         }
 
         let mut births: Vec<Creature> = Vec::new();
+        self.departure_wait = self.departure_wait.saturating_sub(1);
         let population = self.creatures.len();
 
         for i in 0..population {
@@ -396,7 +510,7 @@ impl World {
             if self.blind {
                 input[..5].fill(0.0);
             }
-            // Outputs: turn, thrust, eat, reproduce, migrate (unused within one patch).
+            // Outputs: turn, thrust, eat, reproduce, migrate (migrate).
             let out = c.genome.think(&input, &mut c.hidden);
             let metabolism = c.genome.traits[METABOLISM];
 
@@ -473,6 +587,19 @@ impl World {
                 continue;
             }
 
+            // The migrate output is a tendency, not a switch: it sets the chance of leaving.
+            if self.linked
+                && c.age >= MATURITY
+                && self.departure_wait == 0
+                && self.rng.f32() < (out[4] + 1.0) * MIGRATE_RATE
+            {
+                self.depart(i);
+                if self.creatures[i].dead {
+                    continue;
+                }
+            }
+            let c = &mut self.creatures[i];
+
             if out[3] > 0.0
                 && c.age >= MATURITY
                 && c.energy >= BIRTH_FLOOR + c.max_energy() * BIRTH_FRACTION
@@ -482,7 +609,7 @@ impl World {
                 self.energy_out += BIRTH_COST;
                 let share = c.energy * 0.5;
                 c.energy -= share;
-                let (x, y, generation) = (c.x, c.y, c.generation + 1);
+                let (x, y, generation, hosts) = (c.x, c.y, c.generation + 1, c.hosts);
                 let genome = c.genome.mutated(&mut self.rng);
                 let mut ancestors = [0; ANCESTORS];
                 ancestors[0] = c.hash;
@@ -493,6 +620,7 @@ impl World {
                 child.energy -= spill;
                 self.energy_out += spill;
                 child.ancestors = ancestors;
+                child.hosts = hosts;
                 births.push(child);
             }
         }

@@ -108,6 +108,16 @@ impl Genome {
         })
     }
 
+    /// Zeroes every weight into output `o`, leaving it neutral.
+    pub fn neutralize_output(&mut self, o: usize) {
+        let out_at = INPUTS * HIDDEN + HIDDEN * HIDDEN + HIDDEN;
+        let bias_at = out_at + HIDDEN * OUTPUTS;
+        let skip_at = bias_at + OUTPUTS;
+        self.weights[out_at + o * HIDDEN..][..HIDDEN].fill(0.0);
+        self.weights[bias_at + o] = 0.0;
+        self.weights[skip_at + o * INPUTS..][..INPUTS].fill(0.0);
+    }
+
     /// Root mean square weight difference.
     pub fn distance(&self, other: &Genome) -> f32 {
         let sum: f32 = self

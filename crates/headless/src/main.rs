@@ -150,7 +150,10 @@ fn run(seed: u64, args: &Args) -> Report {
         .map(|_| w.creatures[stats_rng.below(w.creatures.len())].genome.clone())
         .collect();
     if let (1, Some(path)) = (seed, &args.ancestor) {
-        std::fs::write(path, evolved[0].to_bytes()).expect("write ancestor");
+        // One patch puts no selection on "migrate", so what it drifted to means nothing.
+        let mut ancestor = evolved[0].clone();
+        ancestor.neutralize_output(4);
+        std::fs::write(path, ancestor.to_bytes()).expect("write ancestor");
     }
     let random: Vec<Genome> = (0..ASSAY_SUBJECTS)
         .map(|_| Genome::random(&mut stats_rng))

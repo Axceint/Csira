@@ -1,5 +1,6 @@
 import { CREATURE, DOT, FLOATS, RING, createRenderer } from "./gl";
-import { TICKS_PER_SECOND, WORLD_SIDE, type Details, type FromWorker, type Tool, type ToWorker } from "./messages";
+import { connect } from "./net";
+import { TICKS_PER_SECOND, WORLD_SIDE, type Crossing, type Details, type FromWorker, type Tool, type ToWorker } from "./messages";
 
 const STRIDE = 7;
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -8,6 +9,31 @@ const canvas = element<HTMLCanvasElement>("dish");
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 const send = (message: ToWorker) => worker.postMessage(message);
 const renderer = createRenderer(canvas);
+const net = connect(
+  ({ epoch, peers }) => {
+    element("peers").textContent = String(peers);
+    send({ type: "link", epoch, linked: peers > 0 });
+  },
+  (packet) => worker.postMessage({ type: "immigrant", packet } satisfies ToWorker, [packet]),
+);
+const travel = { left: 0, arrived: 0 };
+
+/** Marks a migrant at the edge where it left or entered. */
+function mark(crossing: Crossing, direction: "left" | "arrived") {
+  element(direction).textContent = String(++travel[direction]);
+  if (document.hidden) return;
+  const { side, left, top } = renderer.view;
+  const label = Object.assign(document.createElement("span"), {
+    className: `migrant ${direction}`,
+    textContent: `${direction === "left" ? "leaving" : "arrived"} · gen ${crossing.generation} · hosts ${crossing.hosts}`,
+  });
+  const x = left + (crossing.x / WORLD_SIDE) * side;
+  const y = top + (crossing.y / WORLD_SIDE) * side;
+  label.style.left = `${Math.min(Math.max(x, 4), innerWidth - 190)}px`;
+  label.style.top = `${Math.min(Math.max(y, 4), innerHeight - 20)}px`;
+  document.body.append(label);
+  setTimeout(() => label.remove(), 4000);
+}
 
 interface Snapshot {
   words: Uint32Array;
@@ -122,7 +148,7 @@ function show(details: Details | null) {
     ...row("age", `${details.age.toFixed(0)} s`),
     ...row("energy", `${details.energy.toFixed(0)} / ${details.maxEnergy.toFixed(0)}`),
     ...row("generation", String(details.generation)),
-    ...row("hosts travelled", "0"),
+    ...row("hosts travelled", String(details.hosts)),
     ...row("size", details.size.toFixed(2)),
     ...row("speed", details.speed.toFixed(2)),
     ...row("sense range", details.sense.toFixed(0)),
@@ -158,6 +184,11 @@ worker.onmessage = (event: MessageEvent<FromWorker>) => {
     element("age").textContent = clock(message.ticks / TICKS_PER_SECOND);
   } else if (message.type === "details") {
     show(message.details);
+  } else if (message.type === "emigrant") {
+    mark(message.crossing, "left");
+    net.send(message.packet);
+  } else if (message.type === "arrived") {
+    mark(message.crossing, "arrived");
   } else {
     element("status").textContent = message.text;
   }

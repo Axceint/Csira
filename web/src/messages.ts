@@ -5,7 +5,16 @@ export type Tool = "watch" | "feed" | "shelter";
 
 export type ToWorker =
   | { type: "place"; tool: "feed" | "shelter"; x: number; y: number }
-  | { type: "select"; id: number | null };
+  | { type: "select"; id: number | null }
+  | { type: "link"; epoch: number; linked: boolean }
+  | { type: "immigrant"; packet: ArrayBuffer };
+
+export interface Crossing {
+  x: number;
+  y: number;
+  generation: number;
+  hosts: number;
+}
 
 export interface Details {
   id: number;
@@ -18,6 +27,7 @@ export interface Details {
   sense: number;
   metabolism: number;
   color: number;
+  hosts: number;
   hash: string;
   ancestors: string[];
 }
@@ -25,4 +35,6 @@ export interface Details {
 export type FromWorker =
   | { type: "snapshot"; words: ArrayBuffer; ticks: number }
   | { type: "details"; details: Details | null }
-  | { type: "status"; text: string };
+  | { type: "status"; text: string }
+  | { type: "emigrant"; crossing: Crossing; packet: ArrayBuffer }
+  | { type: "arrived"; crossing: Crossing };

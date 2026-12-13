@@ -1,0 +1,36 @@
+// Loads the built WASM with the shipped ancestor and checks the habitat fills and survives.
+import assert from "node:assert";
+import { readFileSync } from "node:fs";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url));
+const { instance } = await WebAssembly.instantiate(read("../public/csira.wasm"));
+const wasm = instance.exports;
+const ancestor = read("../public/ancestor.bin");
+// Allocating can grow the memory, so take the pointer before viewing it.
+const buffer = wasm.genome_buffer();
+new Uint8Array(wasm.memory.buffer, buffer, ancestor.length).set(ancestor);
+assert(wasm.genesis(1), "ancestor rejected");
+
+const snapshot = () => {
+  const ptr = wasm.snapshot();
+  return new Uint32Array(wasm.memory.buffer, ptr, wasm.out_len());
+};
+// Midnight, the leanest hour.
+for (const time of [0.75, 0.25]) {
+  let low = Infinity;
+  let high = 0;
+  const start = performance.now();
+  for (let tick = 0; tick < 6000; tick++) {
+    wasm.step(time);
+    const population = snapshot()[0];
+    low = Math.min(low, population);
+    high = Math.max(high, population);
+  }
+  const ms = (performance.now() - start) / 6000;
+  console.log(`time ${time}: population ${low}-${high}, now ${snapshot()[0]}, ${ms.toFixed(2)} ms per tick`);
+  assert(low > 0 && high <= 500);
+}
+const id = snapshot()[4];
+assert(wasm.inspect(id), "cannot inspect a living creature");
+assert(!wasm.inspect(0));
+assert(wasm.build_shelter(10, 10) && !wasm.feed(NaN, 0));

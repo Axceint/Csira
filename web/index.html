@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>csira</title>
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <canvas id="dish" aria-label="Habitat of living creatures"></canvas>
+  <p id="notice">These creatures live only while this tab is open: closing it may end their lineages.</p>
+
+  <section id="stats" class="panel" aria-label="This habitat">
+    <dl>
+      <dt>living here</dt><dd id="population">0</dd>
+      <dt>deepest generation</dt><dd id="generation">0</dd>
+      <dt>habitat age</dt><dd id="age">0:00</dd>
+      <dt>frames per second</dt><dd id="fps">0</dd>
+    </dl>
+  </section>
+
+  <section id="inspector" class="panel" aria-label="Creature" hidden>
+    <h2>creature</h2>
+    <dl id="details"></dl>
+    <h3>ancestors</h3>
+    <ol id="ancestors"></ol>
+    <button id="close">stop watching</button>
+  </section>
+
+  <nav id="actions" aria-label="Actions">
+    <button data-tool="watch" aria-pressed="true">watch</button>
+    <button data-tool="feed" aria-pressed="false">feed</button>
+    <button data-tool="shelter" aria-pressed="false">shelter</button>
+    <button id="leave">leave</button>
+  </nav>
+  <p id="status" role="status"></p>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

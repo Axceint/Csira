@@ -16,6 +16,14 @@ const AGE_SCALE: f32 = 700.0;
 const PREY_RATIO: f32 = 1.25;
 const PREY_YIELD: f64 = 0.7;
 const MAX_TURN: f32 = 0.35;
+/// Ancestor hashes each creature carries, parent first. Zero means none.
+pub const ANCESTORS: usize = 16;
+pub const SHELTER_RADIUS: f32 = 60.0;
+pub const SHELTER_TICKS: u32 = 1200;
+pub const MAX_SHELTERS: usize = 3;
+/// Fraction of upkeep paid inside a shelter.
+const SHELTER_UPKEEP: f32 = 0.6;
+const FEED_PELLETS: usize = 5;
 
 #[derive(Clone)]
 pub struct Config {
@@ -54,6 +62,8 @@ pub struct Creature {
     pub generation: u32,
     pub genome: Genome,
     pub eaten: u32,
+    pub hash: u64,
+    pub ancestors: [u64; ANCESTORS],
     hidden: [f32; HIDDEN],
     cooldown: u32,
     dead: bool,
@@ -70,6 +80,12 @@ pub struct Food {
     pub x: f32,
     pub y: f32,
     eaten: bool,
+}
+
+pub struct Shelter {
+    pub x: f32,
+    pub y: f32,
+    pub ticks_left: u32,
 }
 
 struct Grid {
@@ -132,6 +148,9 @@ pub struct World {
     pub config: Config,
     pub creatures: Vec<Creature>,
     pub food: Vec<Food>,
+    pub shelters: Vec<Shelter>,
+    /// Time of day in [0, 1) supplied by the host; the tick count is used when unset.
+    pub clock: Option<f32>,
     pub tick: u64,
     /// Hides food and neighbours from every brain; reach is unchanged.
     pub blind: bool,
@@ -159,6 +178,8 @@ impl World {
             creature_grid: Grid::new(config.side),
             creatures: Vec::new(),
             food: Vec::new(),
+            shelters: Vec::new(),
+            clock: None,
             tick: 0,
             blind: false,
             energy_in: 0.0,
@@ -184,6 +205,7 @@ impl World {
 
     fn spawn(&mut self, genome: Genome, x: f32, y: f32, energy: f64, generation: u32) -> Creature {
         self.next_id += 1;
+        let genome_hash = genome.hash();
         Creature {
             id: self.next_id,
             x,
@@ -194,10 +216,54 @@ impl World {
             generation,
             genome,
             eaten: 0,
+            hash: genome_hash,
+            ancestors: [0; ANCESTORS],
             hidden: [0.0; HIDDEN],
             cooldown: 0,
             dead: false,
         }
+    }
+
+    /// A population descended from one ancestor, with staggered ages.
+    pub fn genesis(config: Config, ancestor: &Genome, seed: u64) -> Self {
+        let mut rng = Rng::new(seed);
+        let genomes: Vec<Genome> = (0..config.founders).map(|_| ancestor.mutated(&mut rng)).collect();
+        let mut w = Self::with_genomes(config, genomes, rng);
+        let root = ancestor.hash();
+        for c in &mut w.creatures {
+            c.ancestors[0] = root;
+            c.age = w.rng.below(AGE_SCALE as usize) as u32;
+        }
+        w
+    }
+
+    /// Drops a few pellets around (x, y). Returns false when the patch is already full.
+    pub fn feed(&mut self, x: f32, y: f32) -> bool {
+        if !(x.is_finite() && y.is_finite()) || self.food.len() + FEED_PELLETS > self.config.max_food {
+            return false;
+        }
+        let side = self.config.side;
+        for _ in 0..FEED_PELLETS {
+            let px = (x + self.rng.range(-25.0, 25.0)).rem_euclid(side);
+            let py = (y + self.rng.range(-25.0, 25.0)).rem_euclid(side);
+            self.food.push(Food { x: px, y: py, eaten: false });
+            self.energy_in += FOOD_ENERGY;
+        }
+        true
+    }
+
+    /// Returns false when the patch already has all the shelters it can hold.
+    pub fn build_shelter(&mut self, x: f32, y: f32) -> bool {
+        if !(x.is_finite() && y.is_finite()) || self.shelters.len() >= MAX_SHELTERS {
+            return false;
+        }
+        let side = self.config.side;
+        self.shelters.push(Shelter {
+            x: x.rem_euclid(side),
+            y: y.rem_euclid(side),
+            ticks_left: SHELTER_TICKS,
+        });
+        true
     }
 
     fn add_food(&mut self) {
@@ -215,7 +281,9 @@ impl World {
 
     /// Time of day as a fraction in [0, 1).
     pub fn time_of_day(&self) -> f32 {
-        (self.tick % self.config.day_length) as f32 / self.config.day_length as f32
+        self.clock.unwrap_or_else(|| {
+            (self.tick % self.config.day_length) as f32 / self.config.day_length as f32
+        })
     }
 
     pub fn step(&mut self) {
@@ -345,7 +413,14 @@ impl World {
             } else {
                 (c.age as f32 / AGE_SCALE).powi(2)
             };
-            let upkeep = (0.035 * metabolism * size * (1.0 + aging) + 0.0002 * sense) as f64;
+            let sheltered = self.shelters.iter().any(|s| {
+                let dx = wrap_delta(s.x - c.x, side);
+                let dy = wrap_delta(s.y - c.y, side);
+                dx * dx + dy * dy <= SHELTER_RADIUS * SHELTER_RADIUS
+            });
+            let shelter = if sheltered { SHELTER_UPKEEP } else { 1.0 };
+            let upkeep =
+                (shelter * (0.035 * metabolism * size * (1.0 + aging) + 0.0002 * sense)) as f64;
             let mut cost = upkeep + (0.012 * size * v * v) as f64 * move_climate;
 
             if out[2] > 0.0 && c.cooldown == 0 {
@@ -409,16 +484,24 @@ impl World {
                 c.energy -= share;
                 let (x, y, generation) = (c.x, c.y, c.generation + 1);
                 let genome = c.genome.mutated(&mut self.rng);
+                let mut ancestors = [0; ANCESTORS];
+                ancestors[0] = c.hash;
+                ancestors[1..].copy_from_slice(&c.ancestors[..ANCESTORS - 1]);
                 let mut child = self.spawn(genome, x, y, share, generation);
                 // A small child cannot hold all of a large parent's gift.
                 let spill = (child.energy - child.max_energy()).max(0.0);
                 child.energy -= spill;
                 self.energy_out += spill;
+                child.ancestors = ancestors;
                 births.push(child);
             }
         }
 
         self.food.retain(|f| !f.eaten);
+        for s in &mut self.shelters {
+            s.ticks_left = s.ticks_left.saturating_sub(1);
+        }
+        self.shelters.retain(|s| s.ticks_left > 0);
         self.creatures.retain(|c| !c.dead);
         self.creatures.append(&mut births);
         self.tick += 1;

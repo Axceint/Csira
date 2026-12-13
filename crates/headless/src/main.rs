@@ -12,6 +12,8 @@ struct Args {
     seeds: u64,
     generations: u32,
     out: String,
+    /// Where to save one evolved genome from seed 1.
+    ancestor: Option<String>,
 }
 
 fn parse() -> Args {
@@ -19,6 +21,7 @@ fn parse() -> Args {
         seeds: 10,
         generations: 10_000,
         out: "runs".into(),
+        ancestor: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -27,7 +30,8 @@ fn parse() -> Args {
             "--seeds" => args.seeds = value.parse().expect("--seeds"),
             "--generations" => args.generations = value.parse().expect("--generations"),
             "--out" => args.out = value,
-            _ => panic!("unknown flag {flag}; use --seeds, --generations, --out"),
+            "--ancestor" => args.ancestor = Some(value),
+            _ => panic!("unknown flag {flag}; use --seeds, --generations, --out, --ancestor"),
         }
     }
     args
@@ -145,6 +149,9 @@ fn run(seed: u64, args: &Args) -> Report {
     let evolved: Vec<Genome> = (0..ASSAY_SUBJECTS)
         .map(|_| w.creatures[stats_rng.below(w.creatures.len())].genome.clone())
         .collect();
+    if let (1, Some(path)) = (seed, &args.ancestor) {
+        std::fs::write(path, evolved[0].to_bytes()).expect("write ancestor");
+    }
     let random: Vec<Genome> = (0..ASSAY_SUBJECTS)
         .map(|_| Genome::random(&mut stats_rng))
         .collect();

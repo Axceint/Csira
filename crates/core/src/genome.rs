@@ -26,6 +26,8 @@ pub const TRAIT_BOUNDS: [(f32, f32); TRAITS] = [
     (0.0, 1.0),
 ];
 
+pub const BYTES: usize = (WEIGHTS + TRAITS) * 4;
+
 const WEIGHT_MUTATION_RATE: f32 = 0.08;
 const WEIGHT_MUTATION_SD: f32 = 0.25;
 const TRAIT_MUTATION_RATE: f32 = 0.2;
@@ -66,6 +68,44 @@ impl Genome {
             }
         }
         g
+    }
+
+    /// Little-endian `f32`s: weights, then traits.
+    pub fn to_bytes(&self) -> [u8; BYTES] {
+        let mut out = [0; BYTES];
+        for (chunk, v) in out.chunks_exact_mut(4).zip(self.weights.iter().chain(&self.traits)) {
+            chunk.copy_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+
+    /// Rejects anything of the wrong length, non-finite or out of range.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != BYTES {
+            return None;
+        }
+        let mut g = Genome {
+            weights: [0.0; WEIGHTS],
+            traits: [0.0; TRAITS],
+        };
+        let values = g.weights.iter_mut().chain(&mut g.traits);
+        for (v, chunk) in values.zip(bytes.chunks_exact(4)) {
+            *v = f32::from_le_bytes(chunk.try_into().ok()?);
+        }
+        let weights_ok = g.weights.iter().all(|w| w.abs() <= WEIGHT_LIMIT);
+        let traits_ok = g
+            .traits
+            .iter()
+            .zip(TRAIT_BOUNDS)
+            .all(|(t, (lo, hi))| *t >= lo && *t <= hi);
+        (weights_ok && traits_ok).then_some(g)
+    }
+
+    /// FNV-1a over the encoded genome.
+    pub fn hash(&self) -> u64 {
+        self.to_bytes().iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+            (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+        })
     }
 
     /// Root mean square weight difference.

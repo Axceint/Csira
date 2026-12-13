@@ -1,0 +1,15 @@
+{
+  "name": "csira-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "wasm": "cargo build --release -p csira-wasm --target wasm32-unknown-unknown && node -e \"require('fs').copyFileSync('../target/wasm32-unknown-unknown/release/csira_wasm.wasm','public/csira.wasm')\"",
+    "dev": "npm run wasm && vite",
+    "build": "npm run wasm && tsc && vite build",
+    "test": "npm run wasm && node test/smoke.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

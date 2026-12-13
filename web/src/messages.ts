@@ -1,3 +1,5 @@
+import type { Beat } from "../../shared/protocol";
+
 export const TICKS_PER_SECOND = 20;
 export const WORLD_SIDE = 1000;
 
@@ -7,7 +9,9 @@ export type ToWorker =
   | { type: "place"; tool: "feed" | "shelter"; x: number; y: number }
   | { type: "select"; id: number | null }
   | { type: "link"; epoch: number; linked: boolean }
-  | { type: "immigrant"; packet: ArrayBuffer };
+  | { type: "immigrant"; packet: ArrayBuffer }
+  /** Create the patch: with founders if this tab seeds the epoch, else empty. */
+  | { type: "begin"; found: boolean };
 
 export interface Crossing {
   x: number;
@@ -37,4 +41,5 @@ export type FromWorker =
   | { type: "details"; details: Details | null }
   | { type: "status"; text: string }
   | { type: "emigrant"; crossing: Crossing; packet: ArrayBuffer }
-  | { type: "arrived"; crossing: Crossing };
+  | { type: "arrived"; crossing: Crossing }
+  | { type: "census"; report: Omit<Beat, "epoch"> };

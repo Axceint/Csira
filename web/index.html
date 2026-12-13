@@ -13,6 +13,9 @@
   <section id="stats" class="panel" aria-label="This habitat">
     <dl>
       <dt>living here</dt><dd id="population">0</dd>
+      <dt>living everywhere</dt><dd id="global">–</dd>
+      <dt>living hosts</dt><dd id="hosts">–</dd>
+      <dt>age of the species</dt><dd id="species-age">–</dd>
       <dt>linked tabs</dt><dd id="peers">0</dd>
       <dt>migrants out</dt><dd id="left">0</dd>
       <dt>migrants in</dt><dd id="arrived">0</dd>
@@ -34,9 +37,11 @@
     <button data-tool="watch" aria-pressed="true">watch</button>
     <button data-tool="feed" aria-pressed="false">feed</button>
     <button data-tool="shelter" aria-pressed="false">shelter</button>
+    <button id="tree-toggle" aria-pressed="false">tree of life</button>
     <button id="leave">leave</button>
   </nav>
-  <p id="status" role="status"></p>
+  <section id="tree" class="panel" aria-label="Tree of life" hidden></section>
+  <p id="status" role="status">reaching the species…</p>
 
   <script type="module" src="/src/main.ts"></script>
 </body>

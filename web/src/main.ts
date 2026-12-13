@@ -1,4 +1,5 @@
 import { CREATURE, DOT, FLOATS, RING, createRenderer } from "./gl";
+import { showRecord, showTree } from "./fossils";
 import { connect } from "./net";
 import { TICKS_PER_SECOND, WORLD_SIDE, type Crossing, type Details, type FromWorker, type Tool, type ToWorker } from "./messages";
 
@@ -9,13 +10,37 @@ const canvas = element<HTMLCanvasElement>("dish");
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 const send = (message: ToWorker) => worker.postMessage(message);
 const renderer = createRenderer(canvas);
-const net = connect(
-  ({ epoch, peers }) => {
+let species: number | null = null;
+const net = connect({
+  link({ epoch, peers }) {
     element("peers").textContent = String(peers);
     send({ type: "link", epoch, linked: peers > 0 });
   },
-  (packet) => worker.postMessage({ type: "immigrant", packet } satisfies ToWorker, [packet]),
-);
+  packet: (packet) => worker.postMessage({ type: "immigrant", packet } satisfies ToWorker, [packet]),
+  welcome(epoch, state) {
+    if (state === "extinct") return extinct();
+    // Creatures from a dead epoch are discarded with the page.
+    if (species !== null && species !== epoch) return location.reload();
+    species = epoch;
+    element("status").textContent = "";
+    // A founding order follows at once when it applies.
+    setTimeout(() => send({ type: "begin", found: false }), 500);
+  },
+  found: () => send({ type: "begin", found: true }),
+  species(population, hosts, age) {
+    element("global").textContent = String(population);
+    element("hosts").textContent = String(hosts);
+    element("species-age").textContent = clock(age);
+  },
+  extinct,
+});
+
+/** The species is gone: nothing runs any more, only the record is shown. */
+function extinct() {
+  worker.terminate();
+  net.close();
+  void showRecord();
+}
 const travel = { left: 0, arrived: 0 };
 
 /** Marks a migrant at the edge where it left or entered. */
@@ -187,6 +212,8 @@ worker.onmessage = (event: MessageEvent<FromWorker>) => {
   } else if (message.type === "emigrant") {
     mark(message.crossing, "left");
     net.send(message.packet);
+  } else if (message.type === "census") {
+    net.beat(message.report);
   } else if (message.type === "arrived") {
     mark(message.crossing, "arrived");
   } else {
@@ -231,6 +258,18 @@ addEventListener("keydown", (event) => event.key === "Escape" && select(null));
 element("leave").addEventListener("click", () => {
   if (!confirm("Leave? Every creature in this tab dies.")) return;
   worker.terminate();
+  net.close();
   const gone = Object.assign(document.createElement("p"), { className: "gone", textContent: "This habitat is gone." });
   document.body.replaceChildren(gone);
 });
+
+element("tree-toggle").addEventListener("click", (event) => {
+  const panel = element("tree");
+  panel.hidden = !panel.hidden;
+  (event.currentTarget as HTMLElement).setAttribute("aria-pressed", String(!panel.hidden));
+  if (!panel.hidden) void showTree(panel);
+});
+setInterval(() => {
+  const panel = document.getElementById("tree");
+  if (panel && !panel.hidden && !document.hidden) void showTree(panel);
+}, 10_000);

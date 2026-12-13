@@ -53,3 +53,15 @@ Open http://localhost:5173 in two tabs. Tests: `npm --prefix server test`, `npm 
 
 Tabs connect only through the TURN relay, so neither learns the other's address. This setup reaches
 one network; crossing networks needs a relay with a public address.
+
+## Phase 4: extinction and the fossil record
+
+The server keeps epochs, statistics and genome hashes in `server/csira.db`. The first tab of an epoch
+seeds it; every other tab starts empty and is colonised by migrants. When no tab has reported a living
+creature for 60 seconds the epoch ends for good and the site shows only the record.
+
+During development, run `npm --prefix server run dev` in place of `start`, and begin a new epoch with
+`npm --prefix server run reset`. The reset exists only in `server/dev.ts`, which production never loads.
+
+`npm --prefix server run churn` puts 100 hosts through joining and leaving.
+See [what a modified client can do](docs/LIMITS.md).

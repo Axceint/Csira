@@ -1,6 +1,7 @@
 //! Plain C ABI around one `World`. Data crosses the boundary through `OUT` as 32-bit words.
 
-use csira_core::genome::{Genome, BYTES};
+use csira_core::genome::{Genome, BYTES, SENSE, SIZE, SPEED};
+use csira_core::rng::Rng;
 use csira_core::migrant::PACKET_BYTES;
 use csira_core::world::{Config, Crossing, World};
 use std::cell::RefCell;
@@ -43,6 +44,43 @@ pub extern "C" fn genesis(seed: u32) -> bool {
         let ancestor = Genome::from_bytes(&s.genome);
         s.world = ancestor.map(|a| World::genesis(browser_config(), &a, seed as u64));
         s.world.is_some()
+    })
+}
+
+/// An unseeded patch that waits for migrants.
+#[no_mangle]
+pub extern "C" fn empty(seed: u32) {
+    with(|s| {
+        let world = World::with_genomes(browser_config(), Vec::new(), Rng::new(seed as u64));
+        s.world = Some(world);
+    })
+}
+
+/// Writes `[population, max_generation, mean size, mean speed, mean sense, fossils]`
+/// and then (hash, parent) word pairs for up to `max_fossils` unreported births.
+#[no_mangle]
+pub extern "C" fn census(max_fossils: u32) -> *const u32 {
+    with(|s| {
+        let State { world, out, .. } = s;
+        out.clear();
+        let Some(w) = world else {
+            out.extend([0; 6]);
+            return out.as_ptr();
+        };
+        let n = w.creatures.len();
+        let mean = |t: usize| {
+            let sum: f32 = w.creatures.iter().map(|c| c.genome.traits[t]).sum();
+            (sum / n.max(1) as f32).to_bits()
+        };
+        let generation = w.creatures.iter().map(|c| c.generation).max().unwrap_or(0);
+        let take = w.fossils.len().min(max_fossils as usize);
+        out.extend([n as u32, generation, mean(SIZE), mean(SPEED), mean(SENSE), take as u32]);
+        for (hash, parent) in w.fossils.drain(..take) {
+            for h in [hash, parent] {
+                out.extend([(h >> 32) as u32, h as u32]);
+            }
+        }
+        out.as_ptr()
     })
 }
 

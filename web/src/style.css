@@ -23,3 +23,8 @@ button:focus-visible { outline: 2px solid #7fd8b8; outline-offset: 2px; }
 .migrant { position: fixed; pointer-events: none; white-space: nowrap; font-size: 11px; color: #cfeee0; text-shadow: 0 0 4px #000; animation: fade 4s forwards; }
 .migrant.left { color: #9fb4ad; }
 @keyframes fade { 70% { opacity: 1; } to { opacity: 0; } }
+#tree { top: auto; bottom: 92px; left: 50%; transform: translateX(-50%); width: min(640px, 94vw); }
+svg.chart { display: block; width: 100%; height: auto; }
+.record { max-width: 720px; margin: 0 auto; padding: 32px 16px; height: 100vh; overflow: auto; }
+.record h1 { font-size: 20px; font-weight: 500; color: #d5e2dc; }
+.record dl { max-width: 320px; margin-bottom: 24px; }

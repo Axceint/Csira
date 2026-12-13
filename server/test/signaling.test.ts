@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { WebSocket } from "ws";
 import { parseFromServer, parseToServer, relayOnly, type FromServer } from "../../shared/protocol.ts";
 import { serve, turnCredentials } from "../signaling.ts";
+import { Species } from "../species.ts";
 
 const SDP = [
   "v=0",
@@ -44,9 +45,9 @@ test("TURN credentials match coturn's shared-secret scheme", () => {
 });
 
 test("signals pass only between introduced peers, scrubbed", async () => {
-  const server = serve({ port: 0, turnUrls: ["turn:x"], turnSecret: "s" });
-  await once(server, "listening");
-  const { port } = server.address() as { port: number };
+  const server = serve({ port: 0, turnUrls: ["turn:x"], turnSecret: "s", species: new Species(":memory:") });
+  await once(server.http, "listening");
+  const { port } = server.http.address() as { port: number };
 
   const join = async () => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}`);

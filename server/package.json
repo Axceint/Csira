@@ -4,6 +4,9 @@
   "type": "module",
   "scripts": {
     "start": "node --env-file-if-exists=../deploy/.env main.ts",
+    "dev": "node --env-file-if-exists=../deploy/.env dev.ts",
+    "reset": "node -e \"fetch('http://127.0.0.1:'+(process.env.PORT??8787)+'/api/dev/reset',{method:'POST',headers:{'x-csira-dev':'1'}}).then(r=>r.text()).then(console.log)\"",
+    "churn": "node churn.ts",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc"
   },

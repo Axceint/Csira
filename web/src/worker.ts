@@ -1,9 +1,12 @@
+import { MAX_FOSSILS_PER_BEAT } from "../../shared/protocol";
 import { TICKS_PER_SECOND, type Crossing, type Details, type FromWorker, type ToWorker } from "./messages";
 
 interface Exports {
   memory: WebAssembly.Memory;
   genome_buffer(): number;
   genesis(seed: number): number;
+  empty(seed: number): void;
+  census(maxFossils: number): number;
   step(timeOfDay: number): void;
   feed(x: number, y: number): number;
   build_shelter(x: number, y: number): number;
@@ -21,6 +24,7 @@ const TICK_MS = 1000 / TICKS_PER_SECOND;
 const MAX_CATCH_UP = 4;
 const FEED_EVERY_MS = 2000;
 const SHELTER_EVERY_MS = 10_000;
+const CENSUS_EVERY_MS = 5000;
 
 const post = (message: FromWorker, transfer: Transferable[] = []) => self.postMessage(message, { transfer });
 
@@ -28,6 +32,10 @@ let wasm: Exports;
 let ticks = 0;
 let watched: number | null = null;
 let link = { epoch: 0, linked: false };
+let begun = false;
+let founder = false;
+let reported = -Infinity;
+let wasAlive = false;
 const lastUsed = { feed: -Infinity, shelter: -Infinity };
 
 /** 0.25 is local noon, the warmest point of the simulated day. */
@@ -88,6 +96,20 @@ function arrive(packet: ArrayBuffer) {
   if (ptr) post({ type: "arrived", crossing: crossingAt(ptr) });
 }
 
+function census(now: number) {
+  const population = new Uint32Array(wasm.memory.buffer, wasm.snapshot(), 1)[0];
+  // The first sign of life is reported at once.
+  if (now - reported < CENSUS_EVERY_MS && (wasAlive || population === 0)) return;
+  reported = now;
+  wasAlive = population > 0;
+  const ptr = wasm.census(MAX_FOSSILS_PER_BEAT);
+  const head = new Uint32Array(wasm.memory.buffer, ptr, 6);
+  const [size, speed, sense] = new Float32Array(wasm.memory.buffer, ptr + 8, 3);
+  const words = new Uint32Array(wasm.memory.buffer, ptr + 24, head[5] * 4);
+  const fossils = Array.from({ length: head[5] }, (_, i): [string, string] => [hex(words, i * 4), hex(words, i * 4 + 2)]);
+  post({ type: "census", report: { population: head[0], generation: head[1], size, speed, sense, fossils } });
+}
+
 function send() {
   const ptr = wasm.snapshot();
   const words = wasm.memory.buffer.slice(ptr, ptr + wasm.out_len() * 4);
@@ -95,14 +117,17 @@ function send() {
   if (watched !== null) post({ type: "details", details: inspect(watched) });
 }
 
-async function start() {
-  const [module, ancestor] = await Promise.all([fetch("/csira.wasm"), fetch("/ancestor.bin")]);
-  if (!module.ok || !ancestor.ok) throw new Error("habitat files are missing");
-  wasm = (await WebAssembly.instantiate(await module.arrayBuffer())).instance.exports as unknown as Exports;
-  const bytes = new Uint8Array(await ancestor.arrayBuffer());
-  const ptr = wasm.genome_buffer();
-  new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
-  if (!wasm.genesis(crypto.getRandomValues(new Uint32Array(1))[0])) throw new Error("the ancestor genome is invalid");
+const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
+
+/** Builds the patch once the server has said whether this tab founds the species. */
+function begin() {
+  if (!wasm || !begun) return;
+  if (founder) {
+    if (!wasm.genesis(randomSeed())) throw new Error("the ancestor genome is invalid");
+  } else {
+    wasm.empty(randomSeed());
+  }
+  wasm.set_link(link.epoch, Number(link.linked));
 
   let due = performance.now();
   const loop = () => {
@@ -116,11 +141,25 @@ async function start() {
       due += TICK_MS;
       stepped = true;
     }
-    if (stepped) send();
+    if (stepped) {
+      census(now);
+      send();
+    }
     setTimeout(loop, Math.max(0, due - performance.now()));
   };
-  wasm.set_link(link.epoch, Number(link.linked));
   loop();
+}
+
+async function load() {
+  const [module, ancestor] = await Promise.all([fetch("/csira.wasm"), fetch("/ancestor.bin")]);
+  if (!module.ok || !ancestor.ok) throw new Error("habitat files are missing");
+  const instance = (await WebAssembly.instantiate(await module.arrayBuffer())).instance;
+  const exports = instance.exports as unknown as Exports;
+  const bytes = new Uint8Array(await ancestor.arrayBuffer());
+  const ptr = exports.genome_buffer();
+  new Uint8Array(exports.memory.buffer, ptr, bytes.length).set(bytes);
+  wasm = exports;
+  begin();
 }
 
 self.onmessage = (event: MessageEvent<ToWorker>) => {
@@ -130,7 +169,22 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
     wasm?.set_link(link.epoch, Number(link.linked));
     return;
   }
-  if (!wasm) return;
+  if (message.type === "begin") {
+    if (!begun) {
+      begun = true;
+      founder = message.found;
+      begin();
+    } else if (message.found && !founder) {
+      // Genesis was handed on to a tab that started empty.
+      founder = true;
+      if (wasm) {
+        wasm.genesis(randomSeed());
+        wasm.set_link(link.epoch, Number(link.linked));
+      }
+    }
+    return;
+  }
+  if (!wasm || !begun) return;
   if (message.type === "immigrant") return arrive(message.packet);
   if (message.type === "select") {
     watched = message.id;
@@ -149,4 +203,4 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
   post({ type: "status", text: done ? "" : refused });
 };
 
-start().catch((error: Error) => post({ type: "status", text: error.message }));
+load().catch((error: Error) => post({ type: "status", text: error.message }));

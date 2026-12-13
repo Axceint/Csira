@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, randomInt } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   MAX_MESSAGE_BYTES,
@@ -8,17 +9,25 @@ import {
   type FromServer,
   type IceServer,
 } from "../shared/protocol.ts";
+import type { Species } from "./species.ts";
 
 /** Peers a newcomer is introduced to. */
 const INTRODUCTIONS = 3;
 const MAX_CONNECTIONS = 500;
 const MESSAGES_PER_MINUTE = 60;
 const CREDENTIAL_SECONDS = 3600;
+const TICK_MS = 1000;
+const ANNOUNCE_EVERY = 3;
+const RECORD_CACHE_MS = 5000;
 
 export interface Options {
   port: number;
   turnUrls: string[];
   turnSecret: string;
+  species: Species;
+  tickMs?: number;
+  /** Extra HTTP routes; returns true when it handled the request. */
+  routes?: (request: IncomingMessage, response: ServerResponse) => boolean;
 }
 
 interface Peer {
@@ -34,20 +43,48 @@ export function turnCredentials(urls: string[], secret: string, id: string, now 
   return { urls, username, credential: createHmac("sha1", secret).update(username).digest("base64") };
 }
 
-export function serve({ port, turnUrls, turnSecret }: Options) {
-  const epoch = randomInt(1, 0x7fffffff);
+export function serve({ port, turnUrls, turnSecret, species, tickMs = TICK_MS, routes }: Options) {
   const peers = new Map<string, Peer>();
-  const server = new WebSocketServer({ port, maxPayload: MAX_MESSAGE_BYTES });
+  let cached = { at: 0, body: "" };
+  const http = createServer((request, response) => {
+    if (routes?.(request, response)) return;
+    if (request.method !== "GET" || request.url !== "/api/record") return void response.writeHead(404).end();
+    if (Date.now() - cached.at >= RECORD_CACHE_MS || species.state === "extinct") {
+      cached = { at: Date.now(), body: JSON.stringify(species.record()) };
+    }
+    response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(cached.body);
+  });
+  const server = new WebSocketServer({ server: http, maxPayload: MAX_MESSAGE_BYTES });
   const send = (peer: Peer, message: FromServer) => peer.socket.send(JSON.stringify(message));
+  const broadcast = (message: FromServer) => peers.forEach((p) => send(p, message));
+
+  let ticks = 0;
+  const tick = setInterval(() => {
+    if (species.tick()) return broadcast({ type: "extinct" });
+    // Hand genesis on if the chosen founder left or stayed empty. Picking at random
+    // means one broken tab cannot hold it for ever.
+    if (species.state === "unborn" && peers.size > 0) {
+      const [id, peer] = [...peers][randomInt(peers.size)];
+      if (species.claimGenesis(id)) send(peer, { type: "found" });
+    }
+    if (++ticks % ANNOUNCE_EVERY === 0 && species.state === "alive") {
+      const { population, hosts } = species.totals();
+      broadcast({ type: "species", population, hosts, age: species.age() });
+    }
+  }, tickMs);
   const refill = setInterval(() => peers.forEach((p) => (p.budget = MESSAGES_PER_MINUTE)), 60_000);
-  server.on("close", () => clearInterval(refill));
+  http.on("close", () => {
+    clearInterval(tick);
+    clearInterval(refill);
+  });
 
   server.on("connection", (socket) => {
     if (peers.size >= MAX_CONNECTIONS) return socket.close(1013, "full");
     const id = randomBytes(8).toString("hex");
     const peer: Peer = { socket, links: new Set(), budget: MESSAGES_PER_MINUTE };
+    const extinct = species.state === "extinct";
 
-    const open = [...peers].filter(([, p]) => p.links.size < MAX_PEERS);
+    const open = extinct ? [] : [...peers].filter(([, p]) => p.links.size < MAX_PEERS);
     const chosen: string[] = [];
     while (chosen.length < INTRODUCTIONS && open.length > 0) {
       const [[otherId, other]] = open.splice(randomInt(open.length), 1);
@@ -56,13 +93,20 @@ export function serve({ port, turnUrls, turnSecret }: Options) {
       peer.links.add(otherId);
     }
     peers.set(id, peer);
-    send(peer, { type: "welcome", id, epoch, iceServers: [turnCredentials(turnUrls, turnSecret, id)] });
+    const iceServers = extinct ? [] : [turnCredentials(turnUrls, turnSecret, id)];
+    send(peer, { type: "welcome", id, epoch: species.epoch, state: species.state, iceServers });
+    if (species.claimGenesis(id)) send(peer, { type: "found" });
     send(peer, { type: "peers", ids: chosen });
 
     socket.on("message", (data, isBinary) => {
       if (isBinary || peer.budget-- <= 0) return socket.close(1008, "too much");
       const message = parseToServer(data.toString());
       if (!message) return socket.close(1008, "bad message");
+      if (message.type === "beat") {
+        // A tab that slept through an extinction is told again.
+        if (species.state === "extinct") return send(peer, { type: "extinct" });
+        return species.beat(id, message);
+      }
       const target = peer.links.has(message.to) ? peers.get(message.to) : undefined;
       if (!target) return;
       const { kind, sdp } = message.signal;
@@ -71,6 +115,7 @@ export function serve({ port, turnUrls, turnSecret }: Options) {
     socket.on("error", () => socket.close());
     socket.on("close", () => {
       peers.delete(id);
+      species.leave(id);
       for (const otherId of peer.links) {
         const other = peers.get(otherId);
         if (!other) continue;
@@ -79,5 +124,15 @@ export function serve({ port, turnUrls, turnSecret }: Options) {
       }
     });
   });
-  return server;
+  http.listen(port);
+  return {
+    http,
+    /** Drops every tab; each reconnects on its own. */
+    disconnect: () => server.clients.forEach((c) => c.terminate()),
+    close() {
+      server.clients.forEach((c) => c.terminate());
+      server.close();
+      http.close();
+    },
+  };
 }

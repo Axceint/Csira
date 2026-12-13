@@ -1,4 +1,12 @@
-import { MAX_PEERS, parseFromServer, type IceServer, type Signal, type ToServer } from "../../shared/protocol";
+import {
+  MAX_PEERS,
+  parseFromServer,
+  type Beat,
+  type IceServer,
+  type Signal,
+  type SpeciesState,
+  type ToServer,
+} from "../../shared/protocol";
 
 /** Migrant packets accepted from one peer in a minute. */
 const PER_PEER_PER_MINUTE = 20;
@@ -17,15 +25,25 @@ export interface Link {
   peers: number;
 }
 
-export function connect(onLink: (link: Link) => void, onPacket: (packet: ArrayBuffer) => void) {
+export interface Events {
+  link(link: Link): void;
+  packet(packet: ArrayBuffer): void;
+  welcome(epoch: number, state: SpeciesState): void;
+  found(): void;
+  species(population: number, hosts: number, age: number): void;
+  extinct(): void;
+}
+
+export function connect(events: Events) {
   const peers = new Map<string, Peer>();
   let socket: WebSocket;
   let iceServers: IceServer[] = [];
   let epoch = 0;
   let retry = 1000;
+  let closed = false;
 
   const open = () => [...peers.values()].filter((p) => p.channel?.readyState === "open");
-  const report = () => onLink({ epoch, peers: open().length });
+  const report = () => events.link({ epoch, peers: open().length });
 
   function drop(id: string) {
     peers.get(id)?.connection.close();
@@ -45,7 +63,7 @@ export function connect(onLink: (link: Link) => void, onPacket: (packet: ArrayBu
       peer.since = now;
       if (peer.allowance < 1) return;
       peer.allowance -= 1;
-      onPacket(data);
+      events.packet(data);
     };
   }
 
@@ -82,7 +100,14 @@ export function connect(onLink: (link: Link) => void, onPacket: (packet: ArrayBu
     if (!message) return;
     if (message.type === "welcome") {
       ({ epoch, iceServers } = message);
+      events.welcome(epoch, message.state);
       report();
+    } else if (message.type === "found") {
+      events.found();
+    } else if (message.type === "species") {
+      events.species(message.population, message.hosts, message.age);
+    } else if (message.type === "extinct") {
+      events.extinct();
     } else if (message.type === "peers") {
       for (const id of message.ids) {
         const peer = create(id);
@@ -111,6 +136,7 @@ export function connect(onLink: (link: Link) => void, onPacket: (packet: ArrayBu
     // A bad description from a peer must not take the whole link down.
     socket.onmessage = ({ data }) => handle(String(data)).catch((error) => console.warn("signaling", error));
     socket.onclose = () => {
+      if (closed) return;
       // Existing peer channels keep working; new ones wait for the server.
       setTimeout(dial, retry);
       retry = Math.min(retry * 2, 30_000);
@@ -119,6 +145,17 @@ export function connect(onLink: (link: Link) => void, onPacket: (packet: ArrayBu
   dial();
 
   return {
+    beat(report: Omit<Beat, "epoch">) {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      socket.send(JSON.stringify({ type: "beat", epoch, ...report } satisfies ToServer));
+    },
+    /** Drops the server and every peer. */
+    close() {
+      closed = true;
+      socket.close();
+      peers.forEach((p) => p.connection.close());
+      peers.clear();
+    },
     /** At most once: the packet goes to one peer, or is lost. */
     send(packet: ArrayBuffer) {
       const ready = open();

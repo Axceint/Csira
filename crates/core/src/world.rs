@@ -33,6 +33,8 @@ const EMIGRATION_COOLDOWN: u32 = 60;
 const MIGRATE_RATE: f32 = 0.0001;
 /// Recently accepted migrant ids, to drop replays.
 const REMEMBERED: usize = 1024;
+/// Unreported first births kept for the fossil log.
+const FOSSIL_BUFFER: usize = 512;
 
 #[derive(Clone)]
 pub struct Config {
@@ -72,6 +74,7 @@ pub struct Creature {
     pub genome: Genome,
     pub eaten: u32,
     pub hosts: u32,
+    bred: bool,
     pub hash: u64,
     pub ancestors: [u64; ANCESTORS],
     hidden: [f32; HIDDEN],
@@ -168,6 +171,8 @@ pub struct World {
     pub creatures: Vec<Creature>,
     pub food: Vec<Food>,
     pub shelters: Vec<Shelter>,
+    /// (hash, parent hash) of creatures that have just reproduced for the first time.
+    pub fossils: Vec<(u64, u64)>,
     /// Species epoch; migrants from any other are refused.
     pub epoch: u32,
     /// True while at least one peer can receive emigrants.
@@ -205,6 +210,7 @@ impl World {
             creatures: Vec::new(),
             food: Vec::new(),
             shelters: Vec::new(),
+            fossils: Vec::new(),
             epoch: 0,
             linked: false,
             departure: None,
@@ -248,6 +254,7 @@ impl World {
             genome,
             eaten: 0,
             hosts: 0,
+            bred: false,
             hash: genome_hash,
             ancestors: [0; ANCESTORS],
             hidden: [0.0; HIDDEN],
@@ -607,6 +614,12 @@ impl World {
             {
                 c.energy -= BIRTH_COST.min(c.energy);
                 self.energy_out += BIRTH_COST;
+                if !c.bred {
+                    c.bred = true;
+                    if self.fossils.len() < FOSSIL_BUFFER {
+                        self.fossils.push((c.hash, c.ancestors[0]));
+                    }
+                }
                 let share = c.energy * 0.5;
                 c.energy -= share;
                 let (x, y, generation, hosts) = (c.x, c.y, c.generation + 1, c.hosts);

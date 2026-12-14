@@ -4,7 +4,7 @@ body { margin: 0; overflow: hidden; background: #050807; color: #a9bbb4; font: 1
 #dish { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
 #dish:focus-visible { outline: 2px solid #7fd8b8; outline-offset: -3px; }
 /* The eyepiece: lit in the middle, falling away to black. */
-#lens { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 50%, #9fd8c010 0, #0000 42%, #02040399 68%, #020403ee 100%); }
+#lens { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 50%, var(--glow, #9fd8c010) 0, #0000 42%, #02040399 68%, #020403ee 100%); }
 [hidden] { display: none !important; }
 p { margin: 0; }
 #notice, #status { position: fixed; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92vw; text-align: center; pointer-events: none; }

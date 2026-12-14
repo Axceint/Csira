@@ -22,6 +22,8 @@ export interface Crossing {
 
 export interface Details {
   id: number;
+  /** Ids of living relatives in this tab. */
+  kin: number[];
   age: number;
   generation: number;
   energy: number;

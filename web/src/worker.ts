@@ -54,9 +54,12 @@ function inspect(id: number): Details | null {
   if (!ptr) return null;
   const words = new Uint32Array(wasm.memory.buffer, ptr, 10 + 17 * 2);
   const floats = new Float32Array(wasm.memory.buffer, ptr, 9);
+  const [relatives] = new Uint32Array(wasm.memory.buffer, ptr + 44 * 4, 1);
+  const kin = Array.from(new Uint32Array(wasm.memory.buffer, ptr + 45 * 4, relatives));
   const ancestors = Array.from({ length: 16 }, (_, i) => hex(words, 12 + i * 2));
   return {
     id,
+    kin,
     age: words[0] / TICKS_PER_SECOND,
     generation: words[1],
     energy: floats[2],

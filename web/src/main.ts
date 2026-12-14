@@ -20,7 +20,10 @@ const net = connect({
   welcome(epoch, state) {
     if (state === "extinct") return extinct();
     // Creatures from a dead epoch are discarded with the page.
-    if (species !== null && species !== epoch) return location.reload();
+    if (species !== null && species !== epoch) {
+      alone = false;
+      return location.reload();
+    }
     species = epoch;
     element("status").textContent = "";
     // A founding order follows at once when it applies.
@@ -31,12 +34,26 @@ const net = connect({
     element("global").textContent = String(population);
     element("hosts").textContent = String(hosts);
     element("species-age").textContent = clock(age);
+    warn(hosts <= 1 && Number(element("population").textContent) > 0);
   },
   extinct,
 });
 
+/** True while no other tab holds a living creature. */
+let alone = false;
+const usualNotice = element("notice").textContent;
+function warn(last: boolean) {
+  if (last === alone) return;
+  alone = last;
+  element("notice").textContent = last
+    ? "Yours is the only tab with living creatures: closing it may end the species."
+    : usualNotice;
+}
+addEventListener("beforeunload", (event) => alone && event.preventDefault());
+
 /** The species is gone: nothing runs any more, only the record is shown. */
 function extinct() {
+  alone = false;
   worker.terminate();
   net.close();
   void showRecord();
@@ -72,8 +89,10 @@ let previous: Snapshot | null = null;
 let current: Snapshot | null = null;
 let tool: Tool = "watch";
 let selected: number | null = null;
-/** Room for 500 creatures, 600 food, shelters, fading dead and the two rings. */
-const sprites = new Float32Array(1400 * FLOATS);
+/** Living relatives of the watched creature. */
+let kin = new Set<number>();
+/** Room for 500 creatures, 600 food, shelters, fading dead and a ring round each creature. */
+const sprites = new Float32Array(2000 * FLOATS);
 const FADE_MS = 900;
 const MAX_GHOSTS = 200;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -162,6 +181,7 @@ function draw(snapshot: Snapshot, t: number, now: number) {
     const d = (10 + 14 * size) * (0.4 + 0.6 * grown);
     sprite(x, y, d, floats[o + 3], hue(floats[o + 5]), (0.35 + 0.65 * floats[o + 6]) * grown, CREATURE);
     if (words[o] === selected) sprite(x, y, 30 + 14 * size, 0, [0.9, 1, 0.95], 0.9, RING);
+    else if (kin.has(words[o])) sprite(x, y, 22 + 14 * size, 0, [0.95, 0.8, 0.5], 0.6, RING);
   }
   ghosts = ghosts.filter((g) => now - g.at < FADE_MS);
   for (const g of ghosts) {
@@ -211,6 +231,7 @@ const clock = (seconds: number) => {
 
 function show(details: Details | null) {
   if (selected === null || (details && details.id !== selected)) return;
+  kin = new Set(details?.kin);
   if (!details) {
     element("details").replaceChildren(...row("state", "died"));
     return;
@@ -225,6 +246,7 @@ function show(details: Details | null) {
     ...row("sense range", details.sense.toFixed(0)),
     ...row("metabolism", details.metabolism.toFixed(2)),
     ...row("genome", details.hash.slice(0, 8)),
+    ...row("relatives here", String(details.kin.length)),
   );
   element("ancestors").replaceChildren(
     ...details.ancestors.map((hash) => Object.assign(document.createElement("li"), { textContent: hash.slice(0, 8) })),
@@ -241,6 +263,7 @@ function row(name: string, value: string): HTMLElement[] {
 function select(id: number | null) {
   redraw = true;
   selected = id;
+  kin.clear();
   element("inspector").hidden = id === null;
   element("ancestors").replaceChildren();
   send({ type: "select", id });
@@ -336,11 +359,24 @@ addEventListener("keydown", (event) => event.key === "Escape" && select(null));
 
 element("leave").addEventListener("click", () => {
   if (!confirm("Leave? Every creature in this tab dies.")) return;
+  alone = false;
   worker.terminate();
   net.close();
   const gone = Object.assign(document.createElement("p"), { className: "gone", textContent: "This habitat is gone." });
   document.body.replaceChildren(gone);
 });
+
+/** Above zero by day, when food is richer and moving cheaper; below zero by night. */
+function warmth(): number {
+  const now = new Date();
+  return Math.sin(((now.getHours() + now.getMinutes() / 60 - 6) / 24) * 2 * Math.PI);
+}
+function light() {
+  const w = warmth();
+  element("lens").style.setProperty("--glow", `hsl(${w > 0 ? 45 : 215} 55% 60% / ${0.04 + 0.09 * Math.abs(w)})`);
+}
+light();
+setInterval(light, 60_000);
 
 const COLOURS = ["rose", "violet", "blue", "teal", "green", "amber"];
 
@@ -368,6 +404,9 @@ function describe(): string[] {
     lines.push(`${creatures} creatures live here, mostly ${body} and ${colour}.`);
     lines.push(`They are thickest in the ${where}.`);
   }
+  lines.push(
+    warmth() > 0 ? "It is day here: food is richer and moving is cheaper." : "It is night here: food is scarcer and moving costs more.",
+  );
   lines.push(`${food} crumbs of food drift in the water, with ${shelters} shelter${shelters === 1 ? "" : "s"}.`);
   lines.push(
     `Since the last description: ${seen.born} appeared, ${seen.died} vanished, ` +

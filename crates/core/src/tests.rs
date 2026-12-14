@@ -178,3 +178,27 @@ fn a_neutralized_output_is_silent_and_alone() {
     assert_eq!(after[4], 0.0);
     assert_eq!(before[..4], after[..4]);
 }
+
+#[test]
+fn kin_are_relatives_and_founders_are_not() {
+    let ancestor = Genome::random(&mut Rng::new(5));
+    let w = World::genesis(Config::default(), &ancestor, 5);
+    let first = w.creatures[0].id;
+    assert!(w.kin(first).is_empty(), "founders counted as family");
+    let mut w = World::new(Config::default(), 4);
+    let child = loop {
+        w.step();
+        let pair = w
+            .creatures
+            .iter()
+            .find(|c| c.generation == 1 && w.creatures.iter().any(|p| p.hash == c.ancestors[0]));
+        if let Some(c) = pair {
+            break (c.id, c.ancestors[0]);
+        }
+        assert!(w.tick < 5000);
+    };
+    let parent = w.creatures.iter().find(|c| c.hash == child.1).unwrap().id;
+    assert!(w.kin(child.0).contains(&parent));
+    assert!(w.kin(parent).contains(&child.0));
+    assert!(w.kin(0).is_empty());
+}

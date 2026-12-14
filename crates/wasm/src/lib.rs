@@ -215,15 +215,16 @@ pub extern "C" fn out_len() -> usize {
 }
 
 /// Writes `[age, generation, energy, max_energy, size, speed, sense, metabolism, color, hosts]`,
-/// then the genome hash and 16 ancestor hashes as (high, low) word pairs.
+/// then the genome hash and 16 ancestor hashes as (high, low) word pairs, then a
+/// count of living relatives and their ids.
 /// Returns null when no living creature has this id.
 #[no_mangle]
 pub extern "C" fn inspect(id: u32) -> *const u32 {
     with(|s| {
         let State { world, out, .. } = s;
-        let Some(c) = world
+        let Some((w, c)) = world
             .as_ref()
-            .and_then(|w| w.creatures.iter().find(|c| c.id as u32 == id))
+            .and_then(|w| Some((w, w.creatures.iter().find(|c| c.id as u32 == id)?)))
         else {
             return std::ptr::null();
         };
@@ -235,6 +236,9 @@ pub extern "C" fn inspect(id: u32) -> *const u32 {
         for h in std::iter::once(&c.hash).chain(&c.ancestors) {
             out.extend([(h >> 32) as u32, *h as u32]);
         }
+        let kin = w.kin(c.id);
+        out.push(kin.len() as u32);
+        out.extend(kin.into_iter().map(|id| id as u32));
         out.as_ptr()
     })
 }

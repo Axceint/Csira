@@ -30,6 +30,10 @@ If that address changes, or setup picked the wrong adapter, edit the file and ru
 again. Without Docker a single tab still runs, but nothing can migrate. The relay reaches your own
 network only.
 
+Click a creature to watch it: its living relatives are ringed. The light in the dish follows your
+clock, warm by day when food is richer, cool by night. If yours is the only tab with living
+creatures, the page says so and asks before closing.
+
 ## Test
 
 ```

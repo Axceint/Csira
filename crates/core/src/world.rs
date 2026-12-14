@@ -25,6 +25,8 @@ pub const MAX_SHELTERS: usize = 3;
 /// Fraction of upkeep paid inside a shelter.
 const SHELTER_UPKEEP: f32 = 0.6;
 const FEED_PELLETS: usize = 5;
+/// Generations back that still count as family.
+const KIN_DEPTH: usize = 4;
 /// A creature can only leave from this close to an edge.
 const EDGE_MARGIN: f32 = 40.0;
 /// Ticks between departures.
@@ -384,6 +386,25 @@ impl World {
         c.dead = true;
         self.departure = Some((crossing, packet.encode()));
         self.departure_wait = EMIGRATION_COOLDOWN;
+    }
+
+    /// Ids of the living who share a recent forebear with creature `id`, or descend
+    /// from it or it from them. The founding ancestor is common to all and does not count.
+    pub fn kin(&self, id: u64) -> Vec<u64> {
+        // Entry `generation` of the list is the founding ancestor, so stop short of it.
+        let family = |c: &Creature| {
+            let back = (c.generation as usize).min(KIN_DEPTH);
+            std::iter::once(c.hash).chain(c.ancestors.into_iter().take(back))
+        };
+        let Some(me) = self.creatures.iter().find(|c| c.id == id) else {
+            return Vec::new();
+        };
+        let mine: Vec<u64> = family(me).filter(|&h| h != 0).collect();
+        self.creatures
+            .iter()
+            .filter(|c| c.id != id && family(c).any(|h| mine.contains(&h)))
+            .map(|c| c.id)
+            .collect()
     }
 
     fn add_food(&mut self) {

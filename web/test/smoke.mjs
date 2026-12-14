@@ -33,6 +33,18 @@ for (const time of [0.75, 0.25]) {
 const id = snapshot()[4];
 assert(wasm.inspect(id), "cannot inspect a living creature");
 assert(!wasm.inspect(0));
+for (let tick = 0; tick < 600; tick++) wasm.step(0.25);
+const living = snapshot();
+const ids = new Set(Array.from({ length: living[0] }, (_, i) => living[4 + i * 7]));
+let related = 0;
+for (const one of ids) {
+  const at = wasm.inspect(one);
+  const all = new Uint32Array(wasm.memory.buffer, at, wasm.out_len());
+  assert.equal(all.length, 45 + all[44]);
+  assert(all.subarray(45).every((k) => ids.has(k) && k !== one));
+  related += all[44];
+}
+assert(related > 0, "nobody has a relative");
 assert(wasm.build_shelter(10, 10) && !wasm.feed(NaN, 0));
 
 // One habitat's emigrant enters another of the same epoch.
